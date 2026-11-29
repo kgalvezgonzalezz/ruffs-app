@@ -111,7 +111,11 @@ def test_agent_tool_calls_route_inside_ruffs(monkeypatch):
     assert b.tool_type == "edit_image" and b.content.split("\n")[:2] == ["agrégale un sombrero", "abc123"]
     assert function_call_to_tool_block("edit_image", '{"prompt": "x"}').content.split("\n")[1] == "last"
     assert function_call_to_tool_block("generate_image", '{"prompt": "gato", "size": "16:9"}').content.split("\n") == ["gato", "", "16:9", ""]
-    assert image_gen.mcp_call_to_native("mcp__image_gen__edit_image", '{"prompt": "p", "images": ["a", "b"]}') == ("edit_image", "p\na b\n\n")
+    # El MCP integrado antiguo (formato OpenAI) ya no existe
+    from src.builtin_mcp import _BUILTIN_SERVERS
+    from src.tool_execution import _MCP_TOOL_MAP
+    assert "image_gen" not in _BUILTIN_SERVERS and "generate_image" not in _MCP_TOOL_MAP
+    assert not (__import__("pathlib").Path(__file__).resolve().parents[1] / "mcp_servers/image_gen_server.py").exists()
     from src.agent_tools import TOOL_TAGS
     assert "edit_image" in TOOL_TAGS
 
@@ -206,3 +210,49 @@ def test_settings_lists_image_models_and_bad_setting_falls_back(monkeypatch):
     html = (__import__("pathlib").Path(__file__).resolve().parents[1] / "static/index.html").read_text(encoding="utf-8")
     assert '<div class="admin-card" hidden style="display:none">\n            <h2 style="display:flex;align-items:center;gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:1px;opacity:0.6;flex-shrink:0"><rect x="3" y="3" width="18" height="18" rx="2"/>' not in html.replace("\r\n", "\n")
     assert "/api/gallery/image-models" in (__import__("pathlib").Path(__file__).resolve().parents[1] / "static/js/settings.js").read_text(encoding="utf-8")
+
+
+def test_photo_editor_inpaint_uses_your_key(monkeypatch):
+    """Editor de fotos → relleno con IA: sin el código propio de OpenAI; con
+    «ruffs::<modelo>», un endpoint en la nube o «Auto» sin servidor local usa
+    image_gen, y solo cambia la zona pintada."""
+    import io
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    import routes.gallery_routes as G
+
+    monkeypatch.setattr(G, "require_privilege", lambda *a, **k: None)
+    monkeypatch.setattr(G, "get_current_user", lambda request: "ana")
+    seen = {}
+
+    async def fake_edit(prompt, images, model_spec="", size="", owner=None):
+        seen.update(prompt=prompt, n=len(images), model=model_spec, size=size, owner=owner)
+        buf = io.BytesIO(); Image.new("RGBA", (64, 64), (255, 0, 0, 255)).save(buf, format="PNG")
+        return buf.getvalue(), model_spec or "google/gemini-2.5-flash-image", 0.039
+    monkeypatch.setattr(image_gen, "edit_bytes", fake_edit)
+
+    class NoEps:
+        def query(self, *a): return self
+        def filter(self, *a): return self
+        def all(self): return []
+        def close(self): pass
+    monkeypatch.setattr(G, "SessionLocal", lambda: NoEps())
+
+    app = FastAPI(); app.include_router(G.setup_gallery_routes())
+    c = TestClient(app)
+
+    def png(color, size=(32, 32)):
+        b = io.BytesIO(); Image.new("RGBA", size, color).save(b, format="PNG"); return base64.b64encode(b.getvalue()).decode()
+    mask = Image.new("L", (32, 32), 0); mask.paste(255, (0, 0, 16, 32))          # mitad izquierda
+    mb = io.BytesIO(); mask.save(mb, format="PNG")
+    body = {"image": png((0, 0, 255, 255)), "mask": base64.b64encode(mb.getvalue()).decode(), "prompt": "un sol",
+            "width": 32, "height": 32}
+    for ep, model in (("ruffs", "google/gemini-2.5-flash-image"), ("https://openrouter.ai/api/v1", "x/y-image"), ("", "")):
+        r = c.post("/api/image/inpaint", json={**body, "_endpoint": ep, "_model": model})
+        assert r.status_code == 200, r.text
+        out = Image.open(io.BytesIO(base64.b64decode(r.json()["image"]))).convert("RGBA")
+        assert out.getpixel((4, 16))[:3] == (255, 0, 0) and out.getpixel((28, 16))[:3] == (0, 0, 255)   # solo la zona pintada
+        assert seen["n"] == 2 and seen["owner"] == "ana" and seen["model"] == model and "un sol" in seen["prompt"]
+    src = (__import__("pathlib").Path(G.__file__)).read_text(encoding="utf-8")
+    assert "images/edits" not in src and "gpt-image-1" not in src            # sin el camino propio de OpenAI

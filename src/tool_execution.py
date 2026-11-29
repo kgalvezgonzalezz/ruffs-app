@@ -496,17 +496,7 @@ _MCP_TOOL_MAP = {
     "write_file":     ("filesystem", "write_file"),
     "web_search":     ("web_search", "web_search"),
     "web_fetch":      ("web_fetch",  "web_fetch"),
-    "generate_image": ("image_gen",  "generate_image"),
 }
-
-
-def _parse_generate_image(content: str) -> Dict:
-    lines = content.strip().split("\n")
-    args = {"prompt": lines[0].strip() if lines else ""}
-    for i, key in enumerate(["model", "size", "quality"], 1):
-        if len(lines) > i and lines[i].strip():
-            args[key] = lines[i].strip()
-    return args
 
 
 def _parse_manage_memory(content: str) -> Dict:
@@ -542,7 +532,6 @@ _MCP_ARG_PARSERS: Dict[str, callable] = {
     "web_fetch":      lambda c: {"url": c.split("\n")[0].strip()},
     "read_file":      lambda c: {"path": c.split("\n")[0].strip()},
     "write_file":     _parse_write_file,
-    "generate_image": _parse_generate_image,
     "manage_memory":  _parse_manage_memory,
 }
 
@@ -1061,9 +1050,9 @@ async def _direct_fallback(
                 output = output[:MAX_OUTPUT_CHARS] + "\n\n[...truncated]"
             return {"output": output, "exit_code": 0}
 
-        # manage_memory / generate_image still live as MCP servers
-        # (mcp_servers/{memory,image_gen}_server.py); the MCP path above
-        # handles them.
+        # manage_memory still lives as an MCP server
+        # (mcp_servers/memory_server.py); the MCP path above handles it.
+        # generate_image / edit_image are native (src/image_gen.py).
     except Exception as e:
         return {"error": f"{tool}: {e}", "exit_code": 1}
 
@@ -1106,11 +1095,6 @@ async def execute_tool_block(
 
     tool = block.tool_type
     content = block.content
-    # RUFFS: el MCP integrado de imágenes se ejecuta dentro de RUFFS: así sabe
-    # qué persona lo pide (sus adjuntos) y en qué chat, y la imagen se ve en el chat.
-    if tool in ("mcp__image_gen__generate_image", "mcp__image_gen__edit_image"):
-        from src.image_gen import mcp_call_to_native
-        tool, content = mcp_call_to_native(tool, content)
 
     # Misformatted tool call detection: model put JSON inside ```python``` (or
     # similar) without naming the tool. Common with MiniMax-style outputs.
@@ -1191,6 +1175,7 @@ async def execute_tool_block(
     # Route MCP-extracted tools through the MCP manager. Forward
     # the progress callback so long-running subprocess tools
     # (bash, python) can stream `tool_progress` events to the UI.
+    # RUFFS: imágenes dentro de RUFFS (sabe quién lo pide y en qué chat).
     if tool in ("generate_image", "edit_image"):
         from src.ai_interaction import do_generate_image, do_edit_image
         desc = f"{tool}: {content.split(chr(10))[0][:80]}"

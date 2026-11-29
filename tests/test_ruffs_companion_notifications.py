@@ -74,3 +74,41 @@ def test_upcoming_reminders_window(monkeypatch):
     out = R.upcoming_reminders("ana")
     assert [r["id"] for r in out] == ["soon", "list"]          # ni la de otro dueño, ni pasadas, ni a 5 días
     assert out[0]["body"] == "Llamar" and out[1]["body"] == "pan"
+
+
+def test_watch_chat_reuses_or_creates_with_latest_model(monkeypatch):
+    """Reloj (Wear OS): sus preguntas van al chat «Reloj» de la persona; si no
+    existe se crea con el modelo de su chat más reciente."""
+    import companion.routes as R
+    import core.database as D
+    import src.ai_interaction as AI
+    from types import SimpleNamespace as NS
+
+    created = []
+
+    class SM:
+        def __init__(self): self.sessions = {"old": NS(owner="ana", name="Otro", archived=False, model="m1", headers={"Authorization": "x"})}
+        def get_sessions_for_user(self, owner): return {k: v for k, v in self.sessions.items() if v.owner == owner}
+        def create_session(self, session_id, name, endpoint_url, model, owner=None):
+            s = NS(owner=owner, name=name, archived=False, model=model, headers={}, endpoint_url=endpoint_url)
+            self.sessions[session_id] = s; created.append((name, endpoint_url, model, owner)); return s
+
+    sm = SM()
+    monkeypatch.setattr(AI, "get_session_manager", lambda: sm)
+
+    class Row: id, model, endpoint_url = "old", "deepseek/deepseek-chat", "https://openrouter.ai/api/v1/chat/completions"
+
+    class Q:
+        def filter(self, *a): return self
+        def order_by(self, *a): return self
+        def limit(self, n): return [Row()]
+
+    class DB:
+        def query(self, *a): return Q()
+        def close(self): pass
+
+    monkeypatch.setattr(D, "SessionLocal", lambda: DB())
+    sid, model = R.watch_chat("ana")
+    assert model == "deepseek/deepseek-chat" and created == [("Reloj", Row.endpoint_url, model, "ana")]
+    assert sm.sessions[sid].headers == {"Authorization": "x"}          # mismas credenciales del endpoint
+    assert R.watch_chat("ana") == (sid, model) and len(created) == 1    # la segunda vez lo reutiliza

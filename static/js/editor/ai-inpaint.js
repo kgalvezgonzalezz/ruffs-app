@@ -162,9 +162,9 @@ export function wireInpaintButtons({
         if (!state.editorOpen) return; // user closed mid-decode
         try {
           saveState('Inpaint result');
-          // OpenAI returns at one of its allowed sizes (1024²,
-          // 1024×1536, 1536×1024) which often differs from our
-          // canvas. Scale to canvas size with smoothing so the
+          // The model may return a different size than our canvas
+          // (e.g. 1024² or the closest aspect it supports).
+          // Scale to canvas size with smoothing so the
           // inpaint blends in regardless of source dims.
           const shortPrompt = (prompt || '').trim().replace(/\s+/g, ' ').slice(0, 40);
           const layerName = shortPrompt ? `Inpaint: ${shortPrompt}` : 'Inpaint Result';
@@ -260,15 +260,17 @@ export function wireInpaintButtons({
   });
 
   // Remove — detects backend type and substitutes a content-aware
-  // fill prompt. gpt-image-1 understands "remove …" semantically;
-  // SDXL inpaint pipelines literally try to draw the prompt, so we
-  // send a generic surroundings-matching prompt and crank strength.
+  // fill prompt. The models used with your API key (RUFFS: OpenRouter,
+  // OpenAI…) understand "remove …" semantically; local SDXL inpaint
+  // pipelines literally try to draw the prompt, so we send a generic
+  // surroundings-matching prompt and crank strength.
   document.getElementById('ge-inpaint-remove').addEventListener('click', async () => {
     const sel = getSelectedAIEndpoint('inpaint');
     const ep = (sel.endpoint || '').toLowerCase();
-    const isOpenAI = ep.includes('api.openai.com');
+    // Con tu API key: «ruffs», «Auto» (sin servidor local) o un endpoint en la nube.
+    const viaKey = !ep || ep === 'ruffs' || /openrouter\.ai|api\.openai\.com/.test(ep);
     let prompt, strength;
-    if (isOpenAI) {
+    if (viaKey) {
       const userP = document.getElementById('ge-inpaint-prompt')?.value?.trim();
       prompt = userP
         ? `Remove ${userP}. Fill seamlessly with the surrounding background, photorealistic, no objects, no people.`

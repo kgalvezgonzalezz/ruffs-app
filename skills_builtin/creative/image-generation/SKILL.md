@@ -11,7 +11,7 @@ source: builtin
 
 ## When to Use
 
-Use this whenever the user asks to CREATE an image («dibuja…», «genera una imagen de…», «hazme un logo», «un fondo de pantalla», «una ilustración», «una foto de…») or to MODIFY an existing one («modifica esta imagen», «agrégale…», «cámbiale el fondo», «quítale…», «hazla estilo acuarela», «combina estas dos fotos»). The images are made with the user's own API key (OpenRouter or OpenAI) through the `generate_image` and `edit_image` tools (also exposed as `mcp__image_gen__generate_image` / `mcp__image_gen__edit_image`; they are the same tools).
+Use this whenever the user asks to CREATE an image («dibuja…», «genera una imagen de…», «hazme un logo», «un fondo de pantalla», «una ilustración», «una foto de…») or to MODIFY an existing one («modifica esta imagen», «agrégale…», «cámbiale el fondo», «quítale…», «hazla estilo acuarela», «combina estas dos fotos»). The images are made with the user's own API key (OpenRouter or OpenAI) through the `generate_image` and `edit_image` tools.
 
 Do NOT use it to describe or analyze a photo (just look at it), to search the web for existing pictures, or to make charts from data (use python/documents for that).
 

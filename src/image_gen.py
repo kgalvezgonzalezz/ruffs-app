@@ -8,9 +8,8 @@ Proveedores:
   * OpenAI y servicios compatibles (Together, xAI, servidores locales…):
     /images/generations para crear y /images/edits para editar.
 
-Lo usan: la herramienta del agente (generate_image / edit_image), el modo
-«chat de imágenes» (elegir un modelo de imagen como modelo del chat) y el MCP
-integrado image_gen.
+Lo usan: las herramientas del agente (generate_image / edit_image) y el modo
+«chat de imágenes» (elegir un modelo de imagen como modelo del chat).
 """
 
 from __future__ import annotations
@@ -346,6 +345,35 @@ async def run(prompt: str, *, images: Iterable[tuple[bytes, str]] = (), model_sp
     return out
 
 
+async def edit_bytes(prompt: str, images: list, *, model_spec: str = "", size: str = "",
+                     owner: Optional[str] = None) -> tuple[bytes, str, Optional[float]]:
+    """Edita y devuelve (bytes, modelo, costo) sin guardar en la galería. Lo usa
+    el «relleno con IA» del editor de fotos de la Galería. Lanza RuntimeError
+    con un mensaje legible si algo falla."""
+    import httpx
+    try:
+        url, model_id, headers = pick_model(model_spec, owner=owner, editing=True)
+    except ValueError as e:
+        raise RuntimeError(str(e))
+    timeout = httpx.Timeout(connect=30.0, read=300.0, write=60.0, pool=30.0)
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            if is_openrouter(url):
+                refs, cost, _note = await _openrouter(client, url, model_id, headers, prompt, list(images), size)
+            else:
+                refs, cost, _sz = await _openai(client, url, model_id, headers, prompt, list(images), size, "medium")
+            ref = refs[0]
+            if ref.startswith("data:"):
+                data = base64.b64decode(ref.split(",", 1)[1])
+            else:
+                r = await client.get(ref)
+                r.raise_for_status()
+                data = r.content
+    except httpx.TimeoutException:
+        raise RuntimeError("El proveedor tardó demasiado (5 min). Prueba de nuevo.")
+    return data, model_id, (float(cost) if cost else None)
+
+
 # ─── Imágenes de entrada (para editar) ───────────────────────────────────────
 
 def _read_generated(name: str, owner: Optional[str]) -> Optional[tuple[bytes, str]]:
@@ -424,18 +452,3 @@ def load_images(refs: Iterable[str], owner: Optional[str], session_id: Optional[
 
 def parse_refs(text: str) -> list[str]:
     return [x for x in re.split(r"[\s,;]+", text or "") if x]
-
-
-def mcp_call_to_native(tool: str, content: str) -> tuple[str, str]:
-    """Llamada al MCP integrado (mcp__image_gen__…) → herramienta nativa, que
-    corre dentro de RUFFS sabiendo quién la pide y en qué chat."""
-    try:
-        a = json.loads(content) if content.strip().startswith("{") else {}
-    except ValueError:
-        a = {}
-    if tool.endswith("edit_image"):
-        imgs = a.get("images") or a.get("image") or "last"
-        if isinstance(imgs, list):
-            imgs = " ".join(map(str, imgs))
-        return "edit_image", "\n".join([a.get("prompt", ""), str(imgs), a.get("model", ""), a.get("size", "")])
-    return "generate_image", "\n".join([a.get("prompt", ""), a.get("model", ""), a.get("size", ""), a.get("quality", "")])

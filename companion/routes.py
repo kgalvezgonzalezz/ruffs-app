@@ -248,6 +248,18 @@ def setup_companion_routes() -> APIRouter:
 </div></body></html>"""
         return HTMLResponse(page)
 
+    @router.post("/watch/session")
+    def watch_session(request: Request):
+        """RUFFS: el chat «Reloj» de la app de Wear OS (sus preguntas llegan a
+        través del teléfono). Reutiliza el que ya existe o lo crea con el mismo
+        modelo que tu chat más reciente."""
+        from fastapi import HTTPException
+        owner = token_owner(request)
+        sid, model = watch_chat(owner)
+        if not sid:
+            raise HTTPException(400, "Elige un modelo en RUFFS (abre un chat y envía un mensaje) antes de usar el reloj.")
+        return {"session_id": sid, "model": model}
+
     @router.get("/notifications")
     def notifications(request: Request, after: int = 0):
         """Para la app de Android con la app cerrada: avisos de tareas (sin
@@ -325,3 +337,41 @@ def upcoming_reminders(owner: str, hours: int = 48) -> list[dict]:
     finally:
         db.close()
     return sorted(out, key=lambda r: r["due"])
+
+
+WATCH_CHAT_NAME = "Reloj"
+
+
+def watch_chat(owner: str | None) -> tuple[str | None, str | None]:
+    """→ (session_id, modelo) del chat «Reloj» de `owner`; lo crea si no existe."""
+    import uuid
+    from src.ai_interaction import get_session_manager
+    from core.database import SessionLocal, Session as DbSession
+    sm = get_session_manager()
+    if sm is None:
+        return None, None
+    mine = sm.get_sessions_for_user(owner)
+    for sid, s in mine.items():
+        if s.owner == owner and (s.name or "") == WATCH_CHAT_NAME and not s.archived and s.model:
+            return sid, s.model
+    # Mismo modelo que el chat más reciente (con modelo) de esta persona.
+    db = SessionLocal()
+    try:
+        q = db.query(DbSession).filter(DbSession.archived == False, DbSession.model != "")  # noqa: E712
+        q = q.filter(DbSession.owner == owner) if owner else q.filter(DbSession.owner.is_(None))
+        tpl = next((r for r in q.order_by(DbSession.last_accessed.desc()).limit(25)
+                    if (r.model or "").strip() and (r.endpoint_url or "").strip()), None)
+        if tpl is None:
+            return None, None
+        tpl_id, url, model = tpl.id, tpl.endpoint_url, tpl.model
+    finally:
+        db.close()
+    sid = str(uuid.uuid4())[:8]
+    sess = sm.create_session(session_id=sid, name=WATCH_CHAT_NAME, endpoint_url=url, model=model, owner=owner)
+    try:
+        src = sm.sessions.get(tpl_id)
+        if src is not None and getattr(src, "headers", None):
+            sess.headers = dict(src.headers)
+    except Exception:
+        pass
+    return sid, model

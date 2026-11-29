@@ -156,6 +156,21 @@ export function wireAIModelSelectors({ container, apiBase, openCookbookForImg2im
           }
         }
       }
+      // RUFFS: modelos de imagen de tus keys (OpenRouter, OpenAI…) para el
+      // relleno con IA. «Auto» también los usa si no hay un servidor local.
+      if (aiInpaintSelect) {
+        try {
+          const im = await (await fetch(`${apiBase}/api/gallery/image-models`, { credentials: 'same-origin' })).json();
+          const have = new Set([...aiInpaintSelect.options].map(o => (o.value.split('::')[1] || '')));
+          for (const m of (im.models || [])) {
+            if (!m || !m.id || have.has(m.id)) continue;
+            const opt = document.createElement('option');
+            opt.value = `ruffs::${m.id}`;
+            opt.textContent = `${String(m.id).split('/').pop()} · ${m.endpoint || 'tu API key'}`;
+            aiInpaintSelect.appendChild(opt);
+          }
+        } catch (_) {}
+      }
       const hasValue = (sel, value) => !!value && [...sel.options].some(o => o.value === value);
       if (aiGenSelect) {
         if (selectedGen) aiGenSelect.value = selectedGen;

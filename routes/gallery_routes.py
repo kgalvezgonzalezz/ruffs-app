@@ -926,17 +926,61 @@ def setup_gallery_routes() -> APIRouter:
         finally:
             db.close()
 
-    # ---- POST /api/image/inpaint — proxy to diffusion server OR OpenAI ----
+    # ---- POST /api/image/inpaint — tu API key (src/image_gen) o servidor local de difusión ----
+    async def _inpaint_with_key(request: Request, body: dict, model: str):
+        """Relleno con la API key de la persona: se manda la foto y la máscara
+        (blanco = lo que cambia) y luego se combina con la original para que
+        solo cambie la zona pintada."""
+        import base64, io
+        from PIL import Image
+        from src import image_gen
+        try:
+            img_bytes = base64.b64decode(body["image"])
+            mask_bytes = base64.b64decode(body["mask"])
+            source = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
+            mask = Image.open(io.BytesIO(mask_bytes)).convert("L")
+            if mask.size != source.size:
+                mask = mask.resize(source.size)
+            mbuf = io.BytesIO()
+            mask.save(mbuf, format="PNG")
+        except Exception as e:
+            raise HTTPException(400, f"Imagen o máscara inválida: {e}")
+        what = (body.get("prompt") or "").strip() or "Fill the area naturally so it blends with the rest of the photo"
+        prompt = (f"{what}\n\nThe second image is a mask: change ONLY the area that is white in the mask. "
+                  "Keep everything else exactly the same — same framing, size, colors and lighting.")
+        w, h = source.size
+        try:
+            data, used_model, cost = await image_gen.edit_bytes(
+                prompt, [(img_bytes, "image/png"), (mbuf.getvalue(), "image/png")],
+                model_spec=model, size=f"{w}x{h}", owner=get_current_user(request))
+            generated = Image.open(io.BytesIO(data)).convert("RGBA")
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"No se pudo rellenar: {e}")
+        if generated.size != source.size:
+            generated = generated.resize(source.size, Image.LANCZOS)
+        out = io.BytesIO()
+        Image.composite(generated, source, mask).save(out, format="PNG")
+        res = {"image": base64.b64encode(out.getvalue()).decode(), "model": used_model}
+        if cost:
+            res["cost_usd"] = round(cost, 6)
+        return res
+
     @router.post("/api/image/inpaint")
     async def inpaint_proxy(request: Request):
-        """Forward inpaint request. If the selected endpoint is OpenAI, re-shape
-        the request for /v1/images/edits (multipart, inverted mask). Otherwise
-        proxy through to a self-hosted diffusion server's /v1/images/inpaint."""
+        """Relleno con IA del editor de fotos. RUFFS: con un modelo de tus keys
+        (valor «ruffs::<modelo>», o un endpoint de OpenRouter/OpenAI, o «Auto»
+        sin servidor local) usa src/image_gen; con un servidor local de
+        difusión reenvía a su /v1/images/inpaint."""
         import httpx
         require_privilege(request, "can_generate_images")
         body = await request.json()
         # Use endpoint from request body (editor dropdown) or fall back to DB lookup
         base = (body.pop("_endpoint", "") or "").rstrip("/")
+        use_key = base == "ruffs" or "openrouter.ai" in base or "api.openai.com" in base
+        if use_key:
+            return await _inpaint_with_key(request, body, (body.pop("_model", "") or "").strip())
         # SSRF hardening: validate a client-supplied endpoint before any
         # outbound request (mirrors routes/embedding_routes.py).
         if base:
@@ -948,7 +992,6 @@ def setup_gallery_routes() -> APIRouter:
             if not ok:
                 raise HTTPException(400, f"Rejected endpoint URL: {reason}")
         chosen_model = (body.pop("_model", "") or "").strip()
-        api_key = None
         if not base:
             db = SessionLocal()
             try:
@@ -956,149 +999,15 @@ def setup_gallery_routes() -> APIRouter:
                     ModelEndpoint.is_enabled == True,
                     ModelEndpoint.model_type == "image",
                 ).all()
-                if not eps:
-                    raise HTTPException(400, "No image generation endpoint configured. Serve a diffusion model via Cookbook first.")
-                base = eps[0].base_url.rstrip("/")
-                api_key = eps[0].api_key
+                if eps:
+                    base = eps[0].base_url.rstrip("/")
             finally:
                 db.close()
-        else:
-            # Pull api_key from the matching DB row so OpenAI auth works.
-            # Users may have stored base_url with/without /v1 suffix and with/without
-            # trailing slash, so compare normalized forms.
-            def _norm_url(u: str) -> str:
-                if not u:
-                    return u
-                u = u.rstrip("/")
-                if u.endswith("/v1"):
-                    u = u[:-3]
-                return u
-            _target = _norm_url(base)
-            db = SessionLocal()
-            try:
-                for ep in db.query(ModelEndpoint).all():
-                    if _norm_url(ep.base_url) == _target:
-                        api_key = ep.api_key
-                        break
-            finally:
-                db.close()
+            if not base:   # sin servidor local: con la API key de la persona
+                return await _inpaint_with_key(request, body, chosen_model)
 
         if not base.endswith("/v1"):
             base += "/v1"
-
-        is_openai = "api.openai.com" in base
-
-        if is_openai:
-            # OpenAI path: /v1/images/edits with gpt-image-1.
-            # Mask convention differs from Stable Diffusion:
-            #   SD:     white pixels = regenerate, black = keep
-            #   OpenAI: transparent alpha = regenerate, opaque = keep
-            # So we convert the incoming PNG mask into an alpha-channel PNG.
-            if not api_key:
-                raise HTTPException(400, "OpenAI endpoint has no api_key stored — edit it in Endpoints settings.")
-            import base64, io
-            try:
-                from PIL import Image
-            except ImportError:
-                raise HTTPException(500, "Pillow not installed on server")
-
-            try:
-                img_bytes = base64.b64decode(body["image"])
-                mask_bytes = base64.b64decode(body["mask"])
-                source_png = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
-                mask_png = Image.open(io.BytesIO(mask_bytes)).convert("L")  # luminance
-                # Build OpenAI mask: RGBA where alpha=255 means keep, 0 means regenerate.
-                # SD mask: white (255) = regenerate → alpha 0.  Black (0) = keep → alpha 255.
-                # RGB must be white for keep areas; start from fully-white opaque and
-                # overwrite alpha so visual contents match the expected semantic.
-                alpha = mask_png.point(lambda p: 255 - p)
-                oa_mask = Image.new("RGBA", source_png.size, (255, 255, 255, 255))
-                oa_mask.putalpha(alpha)
-
-                src_buf = io.BytesIO()
-                source_png.save(src_buf, format="PNG")
-                src_buf.seek(0)
-                mask_buf = io.BytesIO()
-                oa_mask.save(mask_buf, format="PNG")
-                mask_buf.seek(0)
-            except HTTPException:
-                raise
-            except Exception as e:
-                raise HTTPException(400, f"Failed to prepare OpenAI request: {e}")
-
-            width = int(body.get("width") or 1024)
-            height = int(body.get("height") or 1024)
-            # gpt-image-1 only accepts 1024x1024, 1024x1536, 1536x1024 (no 'auto'
-            # for edits). Pick the closest to preserve aspect, default square.
-            if width > height * 1.15:
-                size = "1536x1024"
-            elif height > width * 1.15:
-                size = "1024x1536"
-            else:
-                size = "1024x1024"
-
-            files = {
-                "image": ("source.png", src_buf.getvalue(), "image/png"),
-                "mask": ("mask.png", mask_buf.getvalue(), "image/png"),
-            }
-            # Honor explicit model selection from the editor; fall back to gpt-image-1.
-            # dall-e-3 has no edit endpoint — refuse it loudly so the user picks again.
-            oa_model = chosen_model or "gpt-image-1"
-            if "dall-e-3" in oa_model:
-                raise HTTPException(400, "dall-e-3 doesn't support image edits — pick gpt-image-1 or dall-e-2")
-            data = {
-                "model": oa_model,
-                "prompt": body.get("prompt", ""),
-                "size": size,
-                "n": "1",
-            }
-            headers = {"Authorization": f"Bearer {api_key}"}
-            try:
-                async with httpx.AsyncClient(timeout=120) as client:
-                    r = await client.post(f"{base}/images/edits", headers=headers, data=data, files=files)
-                    if r.status_code != 200:
-                        raise HTTPException(r.status_code, f"OpenAI edit failed: {r.text[:300]}")
-                    result = r.json()
-                    raw_b64 = None
-                    if result.get("data"):
-                        item = result["data"][0]
-                        # gpt-image-1 returns b64_json by default; dall-e-2 may return url
-                        if item.get("b64_json"):
-                            raw_b64 = item["b64_json"]
-                        elif item.get("url"):
-                            async with httpx.AsyncClient(timeout=60) as c2:
-                                img_r = await c2.get(item["url"])
-                                if img_r.status_code == 200:
-                                    raw_b64 = base64.b64encode(img_r.content).decode()
-                    if not raw_b64:
-                        raise HTTPException(502, "OpenAI returned no image")
-
-                    # OpenAI's edits API doesn't truly preserve unmasked
-                    # pixels — gpt-image-1 regenerates the whole image,
-                    # so even areas the user didn't mask come back
-                    # slightly different. Composite the model output onto
-                    # the ORIGINAL source using the user's mask, so only
-                    # the masked region actually changes.
-                    try:
-                        generated = Image.open(io.BytesIO(base64.b64decode(raw_b64))).convert("RGBA")
-                        # Match the generated image to the source dims.
-                        if generated.size != source_png.size:
-                            generated = generated.resize(source_png.size, Image.LANCZOS)
-                        # mask_png: white = regenerate (use generated),
-                        #           black = keep (use source).
-                        # Composite: result = source * (1 - mask_norm) + generated * mask_norm
-                        # Image.composite does exactly that with `mask`.
-                        blended = Image.composite(generated, source_png, mask_png)
-                        out_buf = io.BytesIO()
-                        blended.save(out_buf, format="PNG")
-                        return {"image": base64.b64encode(out_buf.getvalue()).decode()}
-                    except Exception as comp_err:
-                        # If compositing fails for any reason, fall back
-                        # to the raw OpenAI output rather than blocking.
-                        logger.warning(f"Inpaint compose failed, returning raw: {comp_err}")
-                        return {"image": raw_b64}
-            except httpx.TimeoutException:
-                raise HTTPException(504, "OpenAI inpaint timed out (120s)")
 
         # Self-hosted diffusion server path
         try:
