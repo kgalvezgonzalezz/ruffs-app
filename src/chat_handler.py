@@ -229,7 +229,16 @@ class ChatHandler:
                                         _vf.write(vl_desc)
                                 except Exception:
                                     pass
-                        enhanced_message = f"{enhanced_message}\n\n[Image: {file_info['name']} (id: {att_id})]\n{vl_desc}"
+                        # RUFFS: sin este aviso, si la descripción no traía un dato
+                        # el agente buscaba la foto por el disco en bucle (no la
+                        # puede ver aunque la encuentre).
+                        enhanced_message = (
+                            f"{enhanced_message}\n\n[Image: {file_info['name']} (id: {att_id})"
+                            " — attached by the user in this message. You cannot see images, so"
+                            " RUFFS already read it for you; this is its full content. Do not"
+                            " search for the file. If something you need is missing or unclear,"
+                            f" say so and ask the user.]\n{vl_desc}"
+                        )
                         # Surface the description to the client live so it renders as a
                         # collapsible "image description" on the user bubble (not just
                         # after a refresh that re-parses the stored message).

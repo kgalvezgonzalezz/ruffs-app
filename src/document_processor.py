@@ -281,6 +281,21 @@ def _resolve_vl_model(configured: str) -> tuple:
     raise ValueError("No vision model available")
 
 
+VL_TRANSCRIBE_PROMPT = (
+    "Another assistant that cannot see images will work only from your answer, "
+    "so it must contain everything in the image that someone could need.\n"
+    "1. Transcribe ALL visible text exactly as written (same language, same "
+    "numbers, symbols, punctuation and decimal/thousands separators). Do not "
+    "summarize, skip, translate or 'give examples'.\n"
+    "2. If there is a table, list, receipt, form or spreadsheet, reproduce it "
+    "completely as a Markdown table: every row and every column, in order, "
+    "including headers, totals and empty cells. Never write 'etc.' or "
+    "'and so on'. If a value is unreadable, write [?] in its place.\n"
+    "3. Then add a short description of anything visual that matters "
+    "(what the image shows, charts, layout, people, objects)."
+)
+
+
 def analyze_image_with_vl_result(image_path: str) -> dict:
     """Analyze an image and return both text and the model that produced it."""
     logger.info(f"Analyzing image with VL model: {image_path}")
@@ -306,7 +321,11 @@ def analyze_image_with_vl_result(image_path: str) -> dict:
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": "Describe this image in detail"},
+                    # RUFFS: el texto que sale de aquí es lo único que ve un modelo
+                    # sin visión. Con «Describe this image» devolvía un resumen con
+                    # un par de cifras de ejemplo, y el agente se ponía a buscar la
+                    # foto por el disco para leer el resto. Hay que transcribir todo.
+                    {"type": "text", "text": VL_TRANSCRIBE_PROMPT},
                     {"type": "image_url", "image_url": {"url": f"data:image/{img_format};base64,{img_data}"}},
                 ],
             }
@@ -323,7 +342,7 @@ def analyze_image_with_vl_result(image_path: str) -> dict:
         last_err = None
         for i, (_url, _model, _headers) in enumerate([c for c in _vl_candidates if c and c[0] and c[1]]):
             try:
-                description = llm_call(_url, _model, vl_messages, headers=_headers, timeout=120)
+                description = llm_call(_url, _model, vl_messages, temperature=0.1, headers=_headers, timeout=180)
                 logger.info("VL analysis complete with model %s", _model)
                 return {"text": description, "model": _model}
             except Exception as e:

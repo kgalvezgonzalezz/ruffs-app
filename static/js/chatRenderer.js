@@ -2093,7 +2093,8 @@ export function addMessage(role, content, modelName, metadata) {
     if (role === 'user') {
       text = text.replace(
         /\n*\[Image: ([^\]]+)\]\n([\s\S]*?)(?=\n*\[Image: |\n*\[Image attached: |\n*=== File: |\n*\[PDF content\]:|$)/g,
-        (_m, name, desc) => { const d = desc.trim(); if (d) _visionBlocks.push({ name: name, desc: d }); return ''; }
+        // RUFFS: el servidor añade tras « — » un aviso para el modelo; no es parte del nombre
+        (_m, name, desc) => { const d = desc.trim(); if (d) _visionBlocks.push({ name: name.split(' — ')[0], desc: d }); return ''; }
       );
     }
     // With attachments present, also strip the embedded file/PDF/image-marker text.
