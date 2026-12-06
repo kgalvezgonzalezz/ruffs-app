@@ -115,10 +115,10 @@ jobs:
       - name: MCP (navegador con Node.js portátil y catálogo)
         run: |
           for i in $(seq 1 90); do
-            grep -q "MCP server connected: Built-in: Browser" "$RUNNER_TEMP/ruffs-server.log" && break; sleep 2
+            grep -q "(catalog_playwright) - [0-9]* tools" "$RUNNER_TEMP/ruffs-server.log" && break; sleep 2
           done
           grep -E "MCP server connected|catálogo" "$RUFFS_SUPPORT_DIR/../ruffs-server.log" "$RUNNER_TEMP/ruffs-server.log" 2>/dev/null | sed 's/^.* - //' | sort -u
-          grep -q "MCP server connected: Built-in: Browser" "$RUNNER_TEMP/ruffs-server.log"
+          grep -q "(catalog_playwright) - [0-9]* tools" "$RUNNER_TEMP/ruffs-server.log"
           # El navegador del MCP abre de verdad una página (Chromium de Playwright).
           cd "$RUFFS_SUPPORT_DIR/app"
           export PATH="$RUFFS_SUPPORT_DIR/node/bin:$PATH" PLAYWRIGHT_BROWSERS_PATH="$RUFFS_SUPPORT_DIR/ms-playwright"

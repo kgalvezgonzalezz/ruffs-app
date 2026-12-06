@@ -251,5 +251,5 @@ def seed_mcp_catalog(force: bool = False) -> int:
     except OSError:
         pass
     if added:
-        logger.info(f"RUFFS: {added} servidores MCP del catálogo añadidos (desactivados)")
+        logger.info(f"RUFFS: {added} servidores MCP del catálogo añadidos (desactivados, salvo el navegador si estaba listo)")
     return added
