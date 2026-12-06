@@ -111,6 +111,8 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 # being deleted. Fall back to the session's owner when the
                 # request is unauthenticated (single-user / localhost bypass).
                 owner=user or (session.owner if session else None),
+                # RUFFS: espacio de trabajo — el del chat, o el elegido en el navegador
+                workspace=(getattr(session, "workspace", None) if session else None) or _ws_from_request(request, user),
             )
             from routes.document_helpers import clean_source_format
             doc.source_format = clean_source_format(req.source_format)
@@ -288,6 +290,127 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         finally:
             db.close()
 
+    def _ws_from_request(request: Request, user):
+        from src import workspaces as _wsm
+        return _wsm.from_request(request, user)
+
+    # ---- RUFFS: editor de Office (Excel / Word) — src/office_edit.py ----
+    def _office_file(request: Request, file_id: str):
+        from src import office_files
+        user = get_current_user(request)
+        found = office_files.find_file(user, file_id)
+        if not found:
+            raise HTTPException(404, "Archivo no encontrado")
+        path, name = found
+        kind = name.rsplit(".", 1)[-1].lower()
+        if kind not in ("xlsx", "docx"):
+            raise HTTPException(400, "Solo se abren planillas (.xlsx) y documentos de Word (.docx)")
+        return path, name, kind
+
+    @router.get("/api/office/{file_id}")
+    async def office_open(file_id: str, request: Request):
+        import asyncio
+        from src import office_edit
+        path, name, kind = _office_file(request, file_id)
+        fn = office_edit.xlsx_model if kind == "xlsx" else office_edit.docx_model
+        try:
+            return await asyncio.to_thread(fn, path, name, file_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"office open {file_id}: {e}")
+            raise HTTPException(422, f"No se pudo abrir el archivo: {e}")
+
+    @router.post("/api/office/{file_id}/cells")
+    async def office_cells(file_id: str, request: Request):
+        import asyncio
+        from src import office_edit
+        path, _name, kind = _office_file(request, file_id)
+        if kind != "xlsx":
+            raise HTTPException(400, "No es una planilla")
+        body = await request.json()
+        edits = body.get("edits") if isinstance(body, dict) else None
+        if not isinstance(edits, list) or len(edits) > 5000:
+            raise HTTPException(400, "Faltan los cambios ('edits')")
+        try:
+            changed = await asyncio.to_thread(office_edit.apply_cell_edits, path, body.get("sheet"), edits)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, "changed": changed}
+
+    @router.post("/api/office/{file_id}/ops")
+    async def office_ops(file_id: str, request: Request):
+        """Operaciones de la cinta del editor (ordenar, gráfico, formato…)."""
+        import asyncio
+        from src import office_edit
+        path, _name, kind = _office_file(request, file_id)
+        if kind != "xlsx":
+            raise HTTPException(400, "No es una planilla")
+        body = await request.json()
+        ops = body.get("operations") if isinstance(body, dict) else None
+        if not isinstance(ops, list) or len(ops) > 200:
+            raise HTTPException(400, "Faltan las operaciones")
+        try:
+            res = await asyncio.to_thread(office_edit.apply_xlsx_ops, path, ops, body.get("sheet"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, **res}
+
+    @router.put("/api/office/{file_id}/text")
+    async def office_text(file_id: str, request: Request):
+        import asyncio
+        from src import office_edit
+        path, _name, kind = _office_file(request, file_id)
+        if kind != "docx":
+            raise HTTPException(400, "No es un documento de Word")
+        body = await request.json()
+        text = body.get("text") if isinstance(body, dict) else None
+        if not isinstance(text, str) or len(text) > 2_000_000:
+            raise HTTPException(400, "Falta el texto")
+        warnings = await asyncio.to_thread(office_edit.save_docx_text, path, text)
+        return {"ok": True, "warnings": warnings}
+
+    @router.post("/api/office/new")
+    async def office_new(request: Request):
+        """Planilla o documento de Word en blanco (Biblioteca → + → …)."""
+        import asyncio
+        from src import office_files
+        body = await request.json()
+        kind = (body.get("kind") or "").lower() if isinstance(body, dict) else ""
+        if kind not in ("xlsx", "docx"):
+            raise HTTPException(400, "Tipo no válido (xlsx o docx)")
+        fid, name = await asyncio.to_thread(office_files.create_blank, get_current_user(request), kind, body.get("name") or "")
+        return {"ok": True, "file_id": fid, "name": name, "kind": kind}
+
+    @router.post("/api/office/import")
+    async def office_import(request: Request, file: UploadFile = File(...)):
+        """Abrir en el editor un .xlsx/.docx del equipo (se guarda una copia)."""
+        import asyncio
+        from src import office_files
+        data = await file.read(office_files.MAX_IMPORT_BYTES + 1)
+        try:
+            fid, name, kind = await asyncio.to_thread(office_files.import_bytes, get_current_user(request),
+                                                      file.filename or "archivo", data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, "file_id": fid, "name": name, "kind": kind}
+
+    @router.get("/api/office-files")
+    async def office_recent(request: Request):
+        import asyncio
+        from src import office_files
+        return {"files": await asyncio.to_thread(office_files.list_recent, get_current_user(request))}
+
+    @router.post("/api/office/from-upload/{upload_id}")
+    async def office_from_upload(upload_id: str, request: Request):
+        """Abrir en el editor un Excel o Word adjunto (se edita una copia)."""
+        import asyncio
+        from src import office_edit
+        user = get_current_user(request)
+        try:
+            fid, _path, name, kind = await asyncio.to_thread(office_edit.resolve, upload_id, user, None)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        return {"ok": True, "file_id": fid, "name": name, "kind": kind}
+
     # ---- GET /api/generated-file/{file_id} ----  (RUFFS)
     @router.get("/api/generated-file/{file_id}")
     async def generated_file(file_id: str, request: Request, inline: bool = False):
@@ -397,6 +520,10 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 .filter(Document.is_active == True).filter(_arch_cond)
             )
             q = _owner_session_filter(q, user)
+            # RUFFS: con un espacio de trabajo elegido, solo sus documentos
+            _ws = _ws_from_request(request, user)
+            if _ws:
+                q = q.filter(Document.workspace == _ws)
 
             # Search filter — split on whitespace and require EACH term to
             # match (title OR content). A single `%foo bar%` LIKE only matched

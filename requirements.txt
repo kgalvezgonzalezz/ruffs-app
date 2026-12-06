@@ -15,6 +15,9 @@ pypdf
 python-docx>=1.1
 # RUFFS: planillas de Excel (.xlsx) que crea el agente (MIT)
 openpyxl>=3.1
+# RUFFS: dibujar páginas de PDF para leer los escaneados con el modelo de visión
+# (Apache-2.0 / BSD-3; trae PDFium compilado, sin dependencias del sistema)
+pypdfium2>=4.30
 # RUFFS: voz local sin internet (dictado y palabra de activación), Apache-2.0.
 # 0.3.45 no trae rueda para Mac: allí se instala 0.3.44 (universal2).
 vosk>=0.3.44

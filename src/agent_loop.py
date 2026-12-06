@@ -308,6 +308,16 @@ Create a downloadable Excel (.xlsx). Column types: text, integer, number, curren
 ```
 Create a downloadable Word (.docx) from Markdown.""",
 
+    "edit_spreadsheet": """```edit_spreadsheet
+{"file": "last", "operations": [{"op": "add_column", "header": "Total", "formula": "=B{r}*C{r}", "type": "currency"}, {"op": "add_chart", "chart": "column", "title": "Ventas", "categories": "A2:A32", "values": ["B2:B32"]}]}
+```
+Change an existing Excel (created here or attached): set cells, add rows/columns, format, sort, sheets, charts. No operations = show its content.""",
+
+    "edit_word_document": """```edit_word_document
+{"file": "last", "operations": [{"op": "insert_after", "find": "Introducción", "content": "Nuevo párrafo."}, {"op": "replace", "find": "2025", "replace": "2026"}]}
+```
+Change an existing Word document keeping its formatting. No operations = show its text.""",
+
     "chat_with_model": "- ```chat_with_model``` — Ask a DIFFERENT AI model and relay its answer. Line 1 = model name (or 'model@endpoint'), rest = your message. Use when the user says 'ask <model>', 'what does <model> think', or wants to compare/their answer from another model.",
     "ask_teacher": "- ```ask_teacher``` — Escalate a hard question to a more capable model. Line 1 = model name or 'auto', rest = the question. Use when stuck or need expert knowledge.",
     "list_models": "- ```list_models``` — Show all available AI models across all endpoints. Use when user asks what models are available.",
@@ -1396,7 +1406,8 @@ _VERIFIER_MAX_ROUNDS = 2  # cap re-verify cycles per turn — never loop forever
 
 # RUFFS: lo que devuelven create_spreadsheet / create_word_document para que el
 # chat muestre la tarjeta del archivo (en vivo y al recargar el historial).
-_FILE_RESULT_KEYS = ("file_url", "file_name", "file_kind", "file_size", "file_preview")
+_FILE_RESULT_KEYS = ("file_url", "file_name", "file_kind", "file_size", "file_preview",
+                     "file_changed", "file_open")
 
 
 def _build_actions_snapshot(tool_events: list, limit: int = 8000) -> str:

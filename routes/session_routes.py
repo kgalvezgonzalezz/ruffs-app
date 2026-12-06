@@ -303,6 +303,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
                      "created_at": created_map.get(s.id),
                      "updated_at": updated_map.get(s.id),
                      "last_message_at": last_msg_map.get(s.id),
+                     "workspace": getattr(s, "workspace", None),
                      "has_documents": s.id in doc_session_ids,
                      "has_images": s.id in img_session_ids,
                      "mode": mode_map.get(s.id),
@@ -402,6 +403,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
         
         sid = str(uuid.uuid4())
         user = effective_user(request)
+        from src import workspaces as _wsm
         session = session_manager.create_session(
             session_id=sid,
             name=name or "",
@@ -409,6 +411,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
             model=model_to_use,
             rag=str(rag).lower() == "true" if rag else False,
             owner=user,
+            workspace=_wsm.from_request(request, user),   # RUFFS: espacio elegido
         )
         # Set auth headers for custom API-key endpoints
         resolved_key = request_api_key
@@ -880,6 +883,66 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
         fire_event("session_created", user)
         return {"id": sid, "name": "", "model": model}
     
+    # ---- RUFFS: espacios de trabajo (src/workspaces.py) ----
+    @router.get("/workspaces")
+    def workspaces_list(request: Request):
+        from src import workspaces as _wsm
+        return {"workspaces": _wsm.list_workspaces(get_current_user(request))}
+
+    @router.post("/workspaces")
+    async def workspaces_create(request: Request):
+        from src import workspaces as _wsm
+        body = await request.json()
+        try:
+            return {"workspace": _wsm.create(get_current_user(request), body.get("name", ""), body.get("color", ""))}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @router.patch("/workspaces/{ws_id}")
+    async def workspaces_update(request: Request, ws_id: str):
+        from src import workspaces as _wsm
+        body = await request.json()
+        try:
+            return {"workspace": _wsm.update(get_current_user(request), ws_id, body.get("name"), body.get("color"))}
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @router.delete("/workspaces/{ws_id}")
+    def workspaces_delete(request: Request, ws_id: str):
+        from src import workspaces as _wsm
+        try:
+            moved = _wsm.delete(get_current_user(request), ws_id)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        return {"ok": True, "moved_to_general": moved}
+
+    @router.post("/session/{session_id}/workspace")
+    async def set_session_workspace(request: Request, session_id: str):
+        """Mover un chat (y sus documentos) a otro espacio; vacío = general."""
+        from src import workspaces as _wsm
+        _verify_session_owner(request, session_id)
+        user = get_current_user(request)
+        body = await request.json()
+        ws_id = (body.get("workspace") or "").strip() or None
+        if ws_id and not _wsm.get(user, ws_id):
+            raise HTTPException(404, "No existe ese espacio")
+        db = SessionLocal()
+        try:
+            row = db.query(DbSession).filter(DbSession.id == session_id).first()
+            if not row:
+                raise HTTPException(404, "Chat no encontrado")
+            row.workspace = ws_id
+            db.query(Document).filter(Document.session_id == session_id).update(
+                {Document.workspace: ws_id}, synchronize_session=False)
+            db.commit()
+        finally:
+            db.close()
+        if session_id in session_manager.sessions:
+            session_manager.sessions[session_id].workspace = ws_id
+        return {"ok": True, "workspace": ws_id}
+
     @router.post("/session/{session_id}/important")
     async def mark_session_important(request: Request, session_id: str, important: bool = Form(True)):
         """Mark a session as important to protect it from automatic cleanup."""

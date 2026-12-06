@@ -257,6 +257,16 @@ def _segments(text: str) -> List[Tuple[str, bool, bool]]:
     return [s for s in out if s[0]]
 
 
+def _apply_style(par, doc, names) -> bool:
+    for name in names:
+        try:
+            par.style = doc.styles[name]
+            return True
+        except KeyError:
+            continue
+    return False
+
+
 def _set_paragraph(par, line: str, doc) -> None:
     from docx.oxml.ns import qn
     lvl, _is_list_line, text = _line_parts(line)
@@ -271,6 +281,23 @@ def _set_paragraph(par, line: str, doc) -> None:
         par._p.remove(r)
     for hl in list(par._p.iterchildren(qn("w:hyperlink"))):
         par._p.remove(hl)
+    # RUFFS: un párrafo nuevo copia el formato del anterior; si ese era un
+    # título o una lista y esta línea no lo es, vuelve a «Normal» (sin la letra
+    # grande del título ni la viñeta). Y una línea «- …» queda como lista.
+    if not lvl and _heading_level(par):
+        _apply_style(par, doc, ("Normal",))
+        base_rpr = None
+    if not _is_list_line and _is_list(par):
+        ppr = par._p.pPr
+        if ppr is not None and ppr.numPr is not None:
+            ppr.remove(ppr.numPr)
+        try:
+            if "list" in (par.style.name or "").lower():
+                _apply_style(par, doc, ("Normal",))
+        except Exception:  # noqa: BLE001
+            pass
+    if _is_list_line and not _is_list(par):
+        _apply_style(par, doc, ("List Bullet", "Lista con viñetas", "List Paragraph"))
     base_bold = base_rpr is not None and base_rpr.find(qn("w:b")) is not None
     base_ital = base_rpr is not None and base_rpr.find(qn("w:i")) is not None
     for seg, bold, ital in _segments(text):

@@ -30,6 +30,23 @@ rehecho para resolver sus problemas con APIs en la nube:
 | Memoria vectorial degradada (solo cliente ChromaDB) | ChromaDB **embebido**, sin proceso aparte |
 | El agente podía leer/escribir en todo el disco; lanzador como administrador en toda la red | Rutas confinadas; arranca sin admin y solo en `127.0.0.1` |
 
+Además, RUFFS trae:
+
+- **Editor de Office propio**: el agente crea y edita **planillas de Excel**
+  (con fórmulas, formatos de moneda y fecha, y gráficos) y **documentos de
+  Word** (conservando su formato), y tú ves en vivo cómo los va cambiando en
+  una ventana con cinta, barra de fórmulas y hoja, al estilo de Office.
+- **Fotos y PDF escaneados para cualquier modelo**: si tu modelo no ve
+  imágenes, RUFFS transcribe la foto o cada página escaneada (tablas
+  completas) y el agente puede volver a preguntarle detalles.
+- **Espacios de trabajo**: separa chats, documentos y memorias por proyecto
+  («Universidad», «Trabajo»…).
+- **Habilidades desde un chat**: guarda cómo resolvió algo y RUFFS lo repite
+  igual la próxima vez.
+- **Diagnóstico con un clic** (Ajustes → Diagnóstico) y **etiquetas de
+  capacidades** en el selector de modelos (ve imágenes, herramientas,
+  contexto, precio).
+
 Detalles de cada cambio y de cómo funciona todo el programa:
 [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 

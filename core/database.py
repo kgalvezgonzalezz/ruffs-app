@@ -94,6 +94,7 @@ class Session(TimestampMixin, Base):
     endpoint_url = Column(String, nullable=False)
     model = Column(String, nullable=False)
     owner = Column(String, nullable=True, index=True)  # username; null = legacy/shared
+    workspace = Column(String, nullable=True, index=True)  # RUFFS: espacio de trabajo (null = general)
     
     # Configuration flags
     rag = Column(Boolean, default=False)
@@ -206,6 +207,7 @@ class Document(TimestampMixin, Base):
     # SET NULL), orphaning the doc and making it vanish from the owner's
     # Library + search. Owning the row directly is robust against that.
     owner           = Column(String, nullable=True, index=True)
+    workspace       = Column(String, nullable=True, index=True)  # RUFFS: espacio de trabajo
     tidy_verdict    = Column(String, nullable=True)        # "keep", "junk", or None (not yet reviewed)
     # RUFFS: extensión del archivo original (".py", ".xlsx", ".docx"…) para
     # «Export as same format» desde el editor.
@@ -860,6 +862,26 @@ def _migrate_add_task_run_model_column():
         conn.close()
     except Exception as e:
         logging.getLogger(__name__).warning(f"task_runs model migration failed: {e}")
+
+def _migrate_add_workspace_columns():
+    """RUFFS: espacios de trabajo — columna «workspace» en chats y documentos."""
+    import sqlite3
+    db_path = DATABASE_URL.replace("sqlite:///", "")
+    if not os.path.exists(db_path):
+        return
+    try:
+        conn = sqlite3.connect(db_path)
+        for table in ("sessions", "documents"):
+            cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+            if cols and "workspace" not in cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN workspace TEXT")
+                conn.execute(f"CREATE INDEX IF NOT EXISTS ix_{table}_workspace ON {table}(workspace)")
+                logging.getLogger(__name__).info(f"Migrated: added 'workspace' column to {table}")
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"Migration check failed (workspace): {e}")
+
 
 def _migrate_add_supports_tools_column():
     """Add supports_tools column to model_endpoints if it doesn't exist."""
@@ -1577,6 +1599,7 @@ def init_db():
     _migrate_add_model_endpoint_refresh_columns()
     _migrate_add_model_endpoint_owner_column()
     _migrate_add_supports_tools_column()
+    _migrate_add_workspace_columns()
     _migrate_add_task_run_model_column()
     _migrate_add_owner_column()
     _migrate_add_document_archived_column()

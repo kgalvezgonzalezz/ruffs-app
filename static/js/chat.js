@@ -2167,6 +2167,10 @@ import createResearchSynapse from './researchSynapse.js';
                     document.getElementById('chat-history').appendChild(card);
                     uiModule.scrollHistory();
                   }
+                  // …y el editor de Office muestra en vivo lo que el agente crea o cambia
+                  if (json.file_open) {
+                    import('./office/office.js').then(m => m.handleToolFile(json)).catch(() => {});
+                  }
                 }
                 // --- Render browser screenshots in tool output ---
                 if (json.screenshot && currentToolBubble) {

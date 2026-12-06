@@ -201,8 +201,24 @@ class ChatProcessor:
 
         # Memory: pinned (always included) + extended (RAG-retrieved when relevant)
         self._last_used_memories = []  # track what was injected
+        # RUFFS: espacio de trabajo del chat — el agente lo sabe y solo ve las
+        # memorias generales y las de ese espacio.
+        _ws_id = getattr(session, "workspace", None)
+        if _ws_id:
+            try:
+                from src import workspaces as _wsm
+                _ws = _wsm.get(owner, _ws_id)
+                if _ws:
+                    preface.append({"role": "system", "content": (
+                        f"This chat belongs to the user's workspace «{_ws['name']}». Keep answers, files and "
+                        "saved memories in that context; don't bring in details from the user's other projects.")})
+            except Exception:
+                logger.debug("workspace context skipped", exc_info=True)
         if use_memory:
             mem_entries = self.memory_manager.load(owner=owner)
+            if _ws_id is not None or any(m.get("workspace") for m in mem_entries):
+                from src.workspaces import filter_memories
+                mem_entries = filter_memories(mem_entries, _ws_id)
 
             pinned = [m for m in mem_entries if m.get("pinned")]
             extended = [m for m in mem_entries if not m.get("pinned")]

@@ -5776,6 +5776,7 @@ body.bg-pattern-sparkles {
       font-size: 0.85rem; font-weight: 600;
     }
     .generated-file-download:hover { background: color-mix(in srgb, var(--accent, var(--fg)) 12%, transparent); }
+    .generated-file-open { background: transparent; cursor: pointer; font: inherit; font-size: 0.85rem; font-weight: 600; }
     .generated-file-preview { margin-top: 8px; overflow-x: auto; }
     .generated-file-preview table { border-collapse: collapse; font-size: 0.8rem; width: max-content; min-width: 100%; }
     .generated-file-preview th, .generated-file-preview td {
@@ -5783,6 +5784,27 @@ body.bg-pattern-sparkles {
     }
     .generated-file-preview th { background: color-mix(in srgb, var(--fg) 6%, transparent); }
     .generated-file-more { font-size: 0.75rem; opacity: 0.6; margin-top: 4px; }
+
+    /* RUFFS: Ajustes → Diagnóstico */
+    .diag-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .diag-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
+    .diag-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .diag-summary { font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 10px; border: 1px solid currentColor; }
+    .diag-summary.ok { color: #2fb36b; } .diag-summary.warn { color: #d19a2e; } .diag-summary.error { color: #e05d5d; }
+    .diag-section { margin-top: 12px; }
+    .diag-section h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.55; margin: 0 0 4px; }
+    .diag-row { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+    .diag-icon { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; margin-top: 1px; }
+    .diag-ok .diag-icon { background: #2fb36b; } .diag-warn .diag-icon { background: #d19a2e; }
+    .diag-error .diag-icon { background: #e05d5d; } .diag-off .diag-icon { background: color-mix(in srgb, var(--fg) 30%, transparent); }
+    .diag-text { min-width: 0; }
+    .diag-name { font-size: 0.85rem; }
+    .diag-detail { font-size: 0.76rem; opacity: 0.65; overflow-wrap: anywhere; }
+    .diag-errors summary { cursor: pointer; font-size: 0.8rem; opacity: 0.7; }
+    .diag-log { display: flex; gap: 8px; font-size: 0.72rem; font-family: var(--mono, monospace); padding: 2px 0; }
+    .diag-log-time { flex: none; opacity: 0.55; }
+    .diag-log.diag-error .diag-log-msg { color: #e05d5d; }
+    .diag-log-msg { overflow-wrap: anywhere; }
 
     /* Setup wizard */
     .setup-wizard { padding: 16px; max-width: 500px; }

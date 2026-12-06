@@ -57,6 +57,21 @@ window.cookbookModule = cookbookModule;
 // Redirect to login on 401 from any fetch
 const _origFetch = window.fetch;
 window.fetch = async function(...args) {
+  // RUFFS: espacio de trabajo elegido → cabecera en las llamadas a la API
+  // (lo nuevo se crea en ese espacio; documentos y memorias se filtran).
+  let _ws = '';
+  try { _ws = localStorage.getItem('ruffs-workspace') || ''; } catch (_) { /* sin almacenamiento */ }
+  if (_ws) {
+    const input = args[0];
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (url.startsWith('/api/') || url.startsWith(API_BASE + '/api/')) {
+      const init = Object.assign({}, args[1]);
+      const h = new Headers(init.headers || (typeof input !== 'string' && input.headers) || {});
+      if (!h.has('X-Ruffs-Workspace')) h.set('X-Ruffs-Workspace', _ws);
+      init.headers = h;
+      args = [input, init];
+    }
+  }
   const res = await _origFetch.apply(this, args);
   if (res.status === 401 && !String(args[0]).includes('/api/auth/')) {
     window.location.href = '/login';
@@ -1068,13 +1083,24 @@ function initializeEventListeners() {
   // doesn't also fire the row's open-library click.
   const libraryNewDocBtn = el('library-new-doc-btn');
   if (libraryNewDocBtn) {
-    libraryNewDocBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
+    libraryNewDocBtn.title = 'Nuevo: planilla de Excel, documento de Word o de texto';
+    const _newTextDoc = async () => {
       try {
         if (documentModule && documentModule.newDocument) await documentModule.newDocument();
       } catch (err) {
         console.error('New document from Library failed:', err);
         if (uiModule && uiModule.showError) uiModule.showError('Could not create document');
+      }
+    };
+    libraryNewDocBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      // RUFFS: menú con Excel / Word (editor de Office) además del documento de texto
+      try {
+        const office = await import('./js/office/office.js');
+        office.showLauncher(libraryNewDocBtn, { onTextDocument: _newTextDoc });
+      } catch (err) {
+        console.warn('editor de Office no disponible:', err);
+        _newTextDoc();
       }
     });
   }
@@ -4064,6 +4090,9 @@ function startOdysseusApp() {
       renderContent: markdownModule.renderContent,
       scrollHistory: uiModule.scrollHistoryInstant
     });
+
+    // RUFFS: selector de espacios de trabajo (módulo aparte, sin bloquear la carga)
+    import('./js/workspaces.js').then(m => m.init()).catch(e => console.warn('espacios de trabajo:', e));
 
     // Load sessions first (critical path) — remove loader when done
     sessionModule.loadSessions()

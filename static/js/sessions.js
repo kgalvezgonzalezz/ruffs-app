@@ -559,6 +559,63 @@ function createSessionItem(s) {
   // Copy & Move to folder
   const folderItem = buildFolderSubmenu(s.id, s.folder, dropdown);
   dropdown.appendChild(copyItem);
+
+  // RUFFS: guardar lo que hizo el agente en este chat como habilidad reutilizable
+  if (!isOpenClaw) {
+    const skillItem = document.createElement('div');
+    skillItem.className = 'dropdown-item-compact';
+    skillItem.title = 'RUFFS resume cómo resolvió este chat y lo usa la próxima vez que pidas algo parecido';
+    skillItem.innerHTML = _icon('<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 6.9H22l-6 4.6 2.3 7L12 16l-6.3 4.5 2.3-7-6-4.6h7.6z"/></svg>') + '<span>Guardar como habilidad</span>';
+    skillItem.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      dropdown.style.display = 'none';
+      uiModule.showToast('Creando la habilidad a partir del chat…');
+      try {
+        const res = await fetch(`${API_BASE}/api/skills/from-chat/${encodeURIComponent(s.id)}`, { method: 'POST', credentials: 'same-origin' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+        const name = (data.skill && data.skill.name) || '';
+        uiModule.showToast(data.deduped ? `Ya tenías una habilidad igual: ${name}` : `Habilidad guardada: ${name}`);
+        if (name) import('./skills.js').then(m => m.openSkill && m.openSkill(name)).catch(() => {});
+      } catch (err) {
+        uiModule.showToast('No se pudo crear la habilidad: ' + err.message);
+      }
+    });
+    dropdown.appendChild(skillItem);
+
+    // RUFFS: mover el chat (y sus documentos) a un espacio de trabajo
+    const _wsList = (window.ruffsWorkspaces && window.ruffsWorkspaces.workspaces()) || [];
+    if (_wsList.length) {
+      const wsItem = document.createElement('div');
+      wsItem.className = 'dropdown-item-compact';
+      const _cur = s.workspace && window.ruffsWorkspaces.byId(s.workspace);
+      wsItem.innerHTML = _icon('<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>')
+        + '<span>Mover a espacio' + (_cur ? ' (' + uiModule.esc(_cur.name) + ')' : '') + '</span>';
+      const sub = document.createElement('div');
+      sub.className = 'ws-move-sub';
+      sub.style.cssText = 'display:none;padding:2px 0 2px 22px;';
+      const opts = [{ id: '', name: 'General (sin espacio)', color: '' }, ..._wsList];
+      opts.forEach(w => {
+        const o = document.createElement('div');
+        o.className = 'dropdown-item-compact';
+        o.innerHTML = '<span class="session-ws-dot" style="background:' + (w.color || 'transparent') + ';' + (w.color ? '' : 'border:1px solid currentColor;') + '"></span><span>' + uiModule.esc(w.name) + (((s.workspace || '') === w.id) ? ' ✓' : '') + '</span>';
+        o.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          dropdown.style.display = 'none';
+          try {
+            await window.ruffsWorkspaces.moveSession(s.id, w.id);
+            s.workspace = w.id || null;
+            renderSessionList();
+            uiModule.showToast(w.id ? `Chat movido a «${w.name}»` : 'Chat movido a general');
+          } catch (err) { uiModule.showToast('No se pudo mover: ' + err.message); }
+        });
+        sub.appendChild(o);
+      });
+      wsItem.addEventListener('click', (ev) => { ev.stopPropagation(); sub.style.display = sub.style.display === 'none' ? '' : 'none'; });
+      dropdown.appendChild(wsItem);
+      dropdown.appendChild(sub);
+    }
+  }
   dropdown.appendChild(folderItem);
 
   // Separator before destructive actions
@@ -757,6 +814,9 @@ function _renderSessionListImpl() {
   // Get saved order from localStorage
   const savedOrder = Storage.get('session-order');
   let orderedSessions = sessions.filter(s => !s.archived && s.folder !== 'Assistant' && !_isIncognitoSession(s.id) && (s.name || '').trim() !== 'Nobody' && (s.name || '').trim() !== 'Incognito');
+  // RUFFS: con un espacio de trabajo elegido, solo sus chats (js/workspaces.js)
+  const _wsActive = (window.ruffsWorkspaces && window.ruffsWorkspaces.active()) || '';
+  if (_wsActive) orderedSessions = orderedSessions.filter(s => (s.workspace || '') === _wsActive);
 
   if (savedOrder) {
     try {

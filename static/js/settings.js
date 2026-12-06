@@ -38,7 +38,17 @@ function initTabs() {
       document.body.classList.toggle('settings-appearance-open', tab === 'appearance');
       syncAppearanceOpacity(tab === 'appearance');
       if (tab === 'ai') refreshAiModelEndpoints();
+      if (tab === 'diagnostics') _openDiagnostics();
     });
+  });
+}
+
+/* RUFFS: Diagnóstico — el módulo se descarga solo la primera vez que se abre. */
+function _openDiagnostics() {
+  const panel = modalEl && modalEl.querySelector('[data-settings-panel="diagnostics"]');
+  if (!panel) return;
+  import('./diagnostics.js').then(m => m.render(panel)).catch(e => {
+    panel.textContent = 'No se pudo cargar el diagnóstico: ' + e;
   });
 }
 
@@ -5339,6 +5349,7 @@ export function open(tab) {
   document.body.classList.toggle('settings-appearance-open', activeTab === 'appearance');
   syncAppearanceOpacity(activeTab === 'appearance');
   if (activeTab === 'ai') refreshAiModelEndpoints();
+  if (activeTab === 'diagnostics') _openDiagnostics();
   if (ADMIN_TABS.has(activeTab) && window.adminModule && !window.adminModule._initialized) {
     window.adminModule._initData();
   }

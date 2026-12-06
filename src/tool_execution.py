@@ -1195,6 +1195,12 @@ async def execute_tool_block(
               else office_files.tool_create_word_document)
         result = await asyncio.to_thread(fn, content, owner)
         desc = f"{tool}: {result.get('file_name') or 'error'}"
+    elif tool in ("edit_spreadsheet", "edit_word_document"):
+        from src import office_edit
+        fn = (office_edit.tool_edit_spreadsheet if tool == "edit_spreadsheet"
+              else office_edit.tool_edit_word_document)
+        result = await asyncio.to_thread(fn, content, owner, session_id)
+        desc = f"{tool}: {result.get('file_name') or 'error'}"
     elif tool in _MCP_TOOL_MAP:
         first_line = content.split(chr(10))[0][:80]
         desc = f"{tool}: {first_line}"

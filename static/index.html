@@ -1403,6 +1403,10 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             <span>Account</span>
           </button>
+          <button class="settings-nav-item" data-settings-tab="diagnostics">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+            <span>Diagnóstico</span>
+          </button>
           <div class="settings-sidebar-divider admin-only"></div>
           <div class="settings-sidebar-label admin-only">Admin</div>
           <button class="settings-nav-item admin-only" data-settings-tab="tools">
@@ -2281,6 +2285,9 @@
         </div>
 
         <!-- ═══ SYSTEM TAB ═══ -->
+        <!-- RUFFS: Diagnóstico (static/js/diagnostics.js, se carga al abrirlo) -->
+        <div data-settings-panel="diagnostics" class="hidden"></div>
+
         <div data-settings-panel="system" class="hidden">
 
           <div class="admin-card">

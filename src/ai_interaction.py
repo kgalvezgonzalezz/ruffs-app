@@ -950,9 +950,12 @@ async def do_manage_memory(content: str, session_id: Optional[str] = None, owner
 
     action = lines[0].strip().lower()
 
+    from src import workspaces as _wsm
+    _ws_id = _wsm.of_session(session_id)
+
     if action == "list":
         category_filter = lines[1].strip().lower() if len(lines) > 1 and lines[1].strip() else None
-        memories = _memory_manager.load(owner=owner)
+        memories = _wsm.filter_memories(_memory_manager.load(owner=owner), _ws_id)
         if category_filter:
             memories = [m for m in memories if m.get("category", "").lower() == category_filter]
         if not memories:
@@ -978,6 +981,8 @@ async def do_manage_memory(content: str, session_id: Optional[str] = None, owner
             return {"error": "Memory text cannot be empty"}
 
         entry = _memory_manager.add_entry(text, source="ai_agent", category=category, owner=owner)
+        if _ws_id:
+            entry["workspace"] = _ws_id   # RUFFS: queda en el espacio de este chat
         memories = _memory_manager.load_all()
         memories.append(entry)
         _memory_manager.save(memories)
@@ -1067,7 +1072,7 @@ async def do_manage_memory(content: str, session_id: Optional[str] = None, owner
         if len(lines) < 2:
             return {"error": "Search needs line 2: query"}
         query = lines[1].strip()
-        memories = _memory_manager.load(owner=owner)
+        memories = _wsm.filter_memories(_memory_manager.load(owner=owner), _ws_id)
 
         if hasattr(_memory_manager, 'get_relevant_memories'):
             results = _memory_manager.get_relevant_memories(query, memories, threshold=0.05, max_items=20)
@@ -1643,6 +1648,23 @@ async def do_edit_image(content: str, session_id: Optional[str] = None, owner: O
     return res
 
 
+def _pdf_page_image(ref: str, owner: Optional[str], page: int) -> Optional[bytes]:
+    """RUFFS: PNG de la página ``page`` (1 = primera) si ``ref`` es un PDF adjunto."""
+    try:
+        import os
+        from src.constants import UPLOAD_DIR
+        from src.upload_handler import UploadHandler
+        info = UploadHandler(os.path.dirname(os.path.abspath(UPLOAD_DIR)), UPLOAD_DIR).resolve_upload(ref, owner=owner)
+    except Exception:
+        return None
+    if not info or not info.get("path"):
+        return None
+    if "pdf" not in str(info.get("mime") or "").lower() and not str(info["path"]).lower().endswith(".pdf"):
+        return None
+    from src import pdf_ocr
+    return pdf_ocr.page_image(info["path"], max(page, 1) - 1)
+
+
 async def do_look_at_image(content: str, session_id: Optional[str] = None, owner: Optional[str] = None) -> Dict:
     """RUFFS: preguntarle algo concreto a una imagen con el modelo de visión.
 
@@ -1656,7 +1678,7 @@ async def do_look_at_image(content: str, session_id: Optional[str] = None, owner
     from src import image_gen
     from src.document_processor import VL_QUESTION_PROMPT, vl_ask
 
-    question, ref = "", ""
+    question, ref, page = "", "", 0
     text = (content or "").strip()
     try:
         args = json.loads(text)
@@ -1664,16 +1686,27 @@ async def do_look_at_image(content: str, session_id: Optional[str] = None, owner
         args = None
     if isinstance(args, dict):
         question = str(args.get("question") or args.get("prompt") or "").strip()
-        img = args.get("image") or args.get("images") or ""
+        img = args.get("image") or args.get("images") or args.get("file") or ""
         ref = " ".join(map(str, img)) if isinstance(img, list) else str(img)
+        try:
+            page = int(args.get("page") or 0)
+        except (TypeError, ValueError):
+            page = 0
     else:
         lines = text.split("\n")
         question = lines[0].strip() if lines else ""
         ref = lines[1].strip() if len(lines) > 1 else ""
+        if len(lines) > 2 and lines[2].strip().isdigit():
+            page = int(lines[2].strip())
     if not question:
         return {"error": "Falta la pregunta: qué quieres saber de la imagen.", "exit_code": 1}
     refs = image_gen.parse_refs(ref)[:1] if ref.strip() else ["last"]
-    images, missing = image_gen.load_images(refs, owner, session_id)
+    # RUFFS: una página de un PDF adjunto (escaneado, con gráficos…)
+    pdf_page = await asyncio.to_thread(_pdf_page_image, refs[0], owner, page) if refs[0] != "last" else None
+    if pdf_page:
+        images, missing = [(pdf_page, "image/png")], []
+    else:
+        images, missing = image_gen.load_images(refs, owner, session_id)
     if not images:
         return {"error": "No encontré esa imagen" + (f" ({', '.join(missing)})" if missing else "") +
                 ". Usa el id que aparece en «[Image: … (id: …)]» o «last» para la última del chat. "

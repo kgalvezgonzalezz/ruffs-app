@@ -1203,6 +1203,32 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
             save_settings(settings)
         return {"ok": True, "name": name, "is_overridden": False}
 
+    # ---- RUFFS: menú de un chat → «Guardar como habilidad» (src/chat_to_skill.py) ----
+    @router.post("/from-chat/{session_id}")
+    async def skill_from_chat(request: Request, session_id: str):
+        from src.chat_to_skill import make_skill
+        user = _owner(request)
+        try:
+            data = await make_skill(session_id, user)
+        except LookupError:
+            raise HTTPException(404, "Chat no encontrado")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"skill from chat {session_id}: {e}")
+            raise HTTPException(502, "No pude resumir el chat con el modelo. Revisa Ajustes → Diagnóstico.")
+        entry = skills_manager.add_skill(
+            name=data["name"], description=data["description"], category="general",
+            tags=data["tags"], when_to_use=data["when_to_use"], procedure=data["procedure"],
+            pitfalls=data["pitfalls"], verification=data["verification"],
+            status="published", source="user", session_id=session_id, owner=user,
+        )
+        if not entry.get("_deduped"):
+            _fire_skill_added(user)
+        return {"ok": True, "deduped": bool(entry.get("_deduped")), "skill": entry}
+
     @router.post("/add")
     async def add_skill(request: Request, body: SkillAddRequest):
         user = _owner(request)

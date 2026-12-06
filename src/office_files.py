@@ -295,7 +295,8 @@ def build_xlsx(spec: Dict[str, Any]) -> Tuple[bytes, List[Dict[str, Any]]]:
             if fmt:
                 for row in ws.iter_rows(min_row=2, max_row=last, min_col=ci, max_col=ci):
                     for cell in row:
-                        if not isinstance(cell.value, str):
+                        # números, fechas y fórmulas (=B2*0.9) llevan el formato de la columna
+                        if not isinstance(cell.value, str) or cell.value.startswith("="):
                             cell.number_format = fmt
 
         totals = sheet.get("totals")
@@ -490,7 +491,7 @@ def tool_create_spreadsheet(content: str, owner: Optional[str] = None) -> Dict[s
            f"Ya aparece en el chat con su botón de descarga; en tu respuesta incluye también este enlace: "
            f"[Descargar {name}]({url})\n\nVista previa:\n{previews}")
     return {"output": out, "exit_code": 0, "file_url": url, "file_name": name, "file_kind": "xlsx",
-            "file_size": len(data), "file_preview": sheets[0] if sheets else None}
+            "file_size": len(data), "file_preview": sheets[0] if sheets else None, "file_open": True}
 
 
 def tool_create_word_document(content: str, owner: Optional[str] = None) -> Dict[str, Any]:
@@ -512,4 +513,68 @@ def tool_create_word_document(content: str, owner: Optional[str] = None) -> Dict
            f"Ya aparece en el chat con su botón de descarga; en tu respuesta incluye también este enlace: "
            f"[Descargar {name}]({url})")
     return {"output": out, "exit_code": 0, "file_url": url, "file_name": name, "file_kind": "docx",
-            "file_size": len(data)}
+            "file_size": len(data), "file_open": True}
+
+
+# ─── Archivos en blanco, importar y recientes (editor de Office) ─────────────
+
+MAX_IMPORT_BYTES = 30 * 1024 * 1024
+
+
+def blank_bytes(kind: str) -> bytes:
+    """Un .xlsx o .docx vacío, listo para el editor."""
+    buf = io.BytesIO()
+    if kind == "xlsx":
+        from openpyxl import Workbook
+        wb = Workbook()
+        wb.active.title = "Hoja1"
+        wb.save(buf)
+    elif kind == "docx":
+        from docx import Document
+        doc = Document()
+        doc.add_paragraph("")
+        doc.save(buf)
+    else:
+        raise ValueError("Tipo no válido (xlsx o docx)")
+    return buf.getvalue()
+
+
+def create_blank(owner: Optional[str], kind: str, name: str = "") -> Tuple[str, str]:
+    default = "Libro1" if kind == "xlsx" else "Documento1"
+    fname = safe_filename(name or default, kind)
+    fid, _ = save_file(owner, fname, blank_bytes(kind))
+    return fid, fname
+
+
+def import_bytes(owner: Optional[str], filename: str, data: bytes) -> Tuple[str, str, str]:
+    """Copia un .xlsx/.docx del equipo de la persona a sus archivos (para editarlo)."""
+    ext = (filename.rsplit(".", 1)[-1] if "." in filename else "").lower()
+    if ext not in ("xlsx", "docx"):
+        raise ValueError("Solo se pueden abrir archivos .xlsx (Excel) y .docx (Word). "
+                         "Los .xls y .doc antiguos: ábrelos en Excel/Word y guárdalos como .xlsx/.docx.")
+    if len(data) > MAX_IMPORT_BYTES:
+        raise ValueError("El archivo supera los 30 MB.")
+    if not data.startswith(b"PK"):
+        raise ValueError("El archivo no es un documento de Office válido.")
+    fname = safe_filename(filename, ext)
+    fid, _ = save_file(owner, fname, data)
+    return fid, fname, ext
+
+
+def list_recent(owner: Optional[str], limit: int = 30) -> List[Dict[str, Any]]:
+    d = _owner_dir(owner)
+    out = []
+    for entry in os.listdir(d):
+        if "__" not in entry or entry.endswith((".tmp", ".json")):
+            continue
+        fid, name = entry.split("__", 1)
+        ext = name.rsplit(".", 1)[-1].lower()
+        if not _ID_RE.match(fid) or ext not in KINDS:
+            continue
+        try:
+            st = os.stat(os.path.join(d, entry))
+        except OSError:
+            continue
+        out.append({"id": fid, "name": name, "kind": ext, "size": st.st_size, "modified": st.st_mtime})
+    out.sort(key=lambda x: x["modified"], reverse=True)
+    return out[:limit]

@@ -113,37 +113,39 @@ def _process_pdf(path: str) -> str:
     """Process PDF file with text extraction (pypdf). Uses VL model for image-heavy pages."""
     try:
         from pypdf import PdfReader
+        from src import pdf_ocr
         pdf_text = ""
         reader = PdfReader(path)
 
+        # RUFFS: primero el texto de cada página; las páginas sin texto (PDF
+        # escaneado) se transcriben después, todas a la vez y con caché.
+        texts = []
+        scanned = []
+        can_render = pdf_ocr.has_renderer()
         for page_num, page in enumerate(reader.pages):
             page_text = (page.extract_text() or "").strip()
+            texts.append(page_text)
+            if len(page_text) < 50:
+                try:
+                    has_images = bool(list(page.images))
+                except Exception:
+                    has_images = False
+                if has_images or can_render:
+                    scanned.append(page_num)
+        ocr = {}
+        if scanned:
+            try:
+                ocr = pdf_ocr.ocr_pages(path, scanned)
+            except Exception as e:
+                logger.warning(f"PDF scan OCR failed: {e}")
+        for page_num, page_text in enumerate(texts):
             if page_text:
                 pdf_text += f"\n\n[Page {page_num + 1} text]:\n{page_text}"
-
-            # For pages with images but little text, try VL model
-            try:
-                images = list(page.images)
-            except Exception:
-                images = []
-            if images and len(page_text) < 50:
-                for img_index, img in enumerate(images[:3]):  # cap at 3 images per page
-                    try:
-                        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
-                            temp_img_path = tmp.name
-                        try:
-                            img.image.save(temp_img_path, "PNG")  # pypdf -> PIL image
-                            ocr_text = analyze_image_with_vl(temp_img_path)
-                            if ocr_text and "unavailable" not in ocr_text.lower():
-                                pdf_text += f"\n\n[Page {page_num + 1} image {img_index + 1} text]: {ocr_text}"
-                        finally:
-                            try:
-                                os.unlink(temp_img_path)
-                            except OSError:
-                                pass
-                    except Exception as e:
-                        logger.warning(f"Failed to analyze image in PDF: {e}")
-                        continue
+            if ocr.get(page_num):
+                pdf_text += f"\n\n[Page {page_num + 1} — scanned, read by the vision model]:\n{ocr[page_num]}"
+        if len(scanned) > pdf_ocr.OCR_MAX_PAGES:
+            pdf_text += (f"\n\n[{len(scanned) - pdf_ocr.OCR_MAX_PAGES} more scanned pages were not read; "
+                         "use look_at_image with this PDF's id and \"page\" to read a specific one.]")
 
         if pdf_text:
             if len(pdf_text) > 15000:

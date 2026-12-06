@@ -109,6 +109,11 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
         new_entry = memory_manager.add_entry(text, memory_data.source, memory_data.category, owner=user)
         if memory_data.session_id:
             new_entry["session_id"] = memory_data.session_id
+        # RUFFS: la memoria queda en el espacio de trabajo elegido (o el del chat)
+        from src import workspaces as _wsm
+        _ws = _wsm.from_request(request, user) or _wsm.of_session(memory_data.session_id)
+        if _ws:
+            new_entry["workspace"] = _ws
         all_mem = memory_manager.load_all()
         all_mem.append(new_entry)
         memory_manager.save(all_mem)
@@ -126,7 +131,11 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
     def api_get_memory(request: Request):
         """Return all memory entries with their metadata."""
         user = _owner(request)
-        return {"memory": memory_manager.load(owner=user)}
+        # RUFFS: con un espacio elegido, solo las generales y las de ese espacio
+        from src import workspaces as _wsm
+        _ws = _wsm.from_request(request, user)
+        mem = memory_manager.load(owner=user)
+        return {"memory": _wsm.filter_memories(mem, _ws) if _ws else mem}
 
     @router.post("/search")
     def search_memories(request: Request, query: str = Form(...), session_id: str = Form(None), category: str = Form(None)):

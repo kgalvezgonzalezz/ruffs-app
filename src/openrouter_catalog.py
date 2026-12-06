@@ -136,6 +136,21 @@ def get_model_info(model: str) -> Optional[dict]:
     return _models.get(base)
 
 
+def peek_model_info(model: str) -> Optional[dict]:
+    """RUFFS: como get_model_info pero SIN red: usa lo que ya está en memoria
+    o en la copia de disco (para rutas calientes, como decidir por mensaje si
+    un modelo ve imágenes)."""
+    if not model:
+        return None
+    if not _models:
+        with _lock:
+            if not _models:
+                _load_disk()
+    if model in _models:
+        return _models[model]
+    return _models.get(model.split(":")[0])
+
+
 async def get_model_info_async(model: str) -> Optional[dict]:
     """Versión que no bloquea el bucle de eventos si hay que descargar."""
     if _models and time.time() - _loaded_at < _TTL_SECONDS:

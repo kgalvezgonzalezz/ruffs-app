@@ -18,6 +18,25 @@ def setup_diagnostics_routes(
     research_handler,
 ) -> APIRouter:
     router = APIRouter(tags=["diagnostics"])
+    # RUFFS: guardar avisos y errores desde el arranque (para el Diagnóstico)
+    try:
+        from src.health_check import install_error_buffer
+        install_error_buffer()
+    except Exception:
+        logger.debug("error buffer not installed", exc_info=True)
+
+    # ---- RUFFS: Ajustes → Diagnóstico (src/health_check.py) ----
+    @router.get("/api/health/report")
+    async def health_report(request: Request) -> Dict[str, Any]:
+        from src.auth_helpers import require_user
+        from src.health_check import build_report
+        user = require_user(request) or None
+        try:
+            require_admin(request)
+            is_admin = True
+        except HTTPException:
+            is_admin = False
+        return await build_report(user, is_admin)
 
     @router.get("/api/db/stats")
     async def get_database_stats(request: Request) -> Dict[str, Any]:

@@ -297,6 +297,7 @@ async def do_create_document(content_block: str, session_id: Optional[str] = Non
             version_count=1,
             is_active=True,
             owner=_owner,
+            workspace=getattr(_sess, "workspace", None) if _sess else None,  # RUFFS
         )
         ver = DocumentVersion(
             id=ver_id,

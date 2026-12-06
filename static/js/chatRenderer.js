@@ -1106,7 +1106,17 @@ export function buildFileCard(ev) {
   dl.href = url;
   dl.setAttribute('download', name);
   dl.textContent = 'Descargar';
-  head.append(icon, info, dl);
+  // RUFFS: abrir en el editor de Office (se descarga solo al usarlo)
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'generated-file-download generated-file-open';
+  open.textContent = 'Abrir';
+  open.title = kind === 'docx' ? 'Abrir en el editor de Word de RUFFS' : 'Abrir en la hoja de cálculo de RUFFS';
+  open.addEventListener('click', () => {
+    import('./office/office.js').then(m => m.openOffice({ id: url.split('/').pop(), name, kind }))
+      .catch(e => console.warn('editor de Office:', e));
+  });
+  head.append(icon, info, open, dl);
   card.appendChild(head);
   if (prev && Array.isArray(prev.columns) && Array.isArray(prev.rows) && prev.rows.length) {
     const scroller = document.createElement('div');

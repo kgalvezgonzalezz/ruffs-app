@@ -83,6 +83,8 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "generate_image": "Generate an AI image from a text prompt (dibuja, crea una imagen, ilustración, logo, foto). Uses the user's own API key (OpenRouter or OpenAI). Optional model, size/aspect ratio and quality.",
     "look_at_image": "Ask the vision model a specific question about an image in the chat (attached photo, screenshot, scanned table, receipt, generated image) when you can't see images or need a detail: read a number, small text, a row, a color. «¿qué dice la foto?», «lee la tabla de la imagen». Never search the disk for attached images.",
     "create_spreadsheet": "Create a downloadable Excel spreadsheet (.xlsx) from a table with typed columns (text, integer, number, currency, percent, date) and optional totals: «hazme un Excel», «planilla», «hoja de cálculo», «pásalo a Excel», tables from photos, budgets, lists, reports. Shows a download button in the chat.",
+    "edit_spreadsheet": "Open and change an existing Excel file (one RUFFS created or the user attached): write cells, add rows or a column with a formula, delete, format money/dates, sort, add sheets, and add CHARTS (bars, columns, lines, pie). «agrégale una columna», «ordénalo», «hazle un gráfico», «corrige la celda B5». With no operations it shows the file's content.",
+    "edit_word_document": "Open and change an existing Word document (one RUFFS created or the user attached) keeping its formatting: replace text, add paragraphs or sections after a heading, delete, rewrite. «corrige la ortografía», «agrega una conclusión», «cambia el nombre en la carta». With no operations it shows the text.",
     "create_word_document": "Create a downloadable Word document (.docx) from Markdown: letters, reports, CVs, minutes, contracts, «en Word», «hazme un Word», «documento de Word». Shows a download button in the chat.",
     "edit_image": "Edit or modify an existing image (attached by the user or generated before): add or remove things, change parts, background, style, colors; combine images. «modifica esta imagen», «agrégale…», «cámbiale…», «quítale…».",
     "chat_with_model": "Send a message to a different AI model. Compare responses, get specialized help, delegate tasks.",
@@ -400,10 +402,13 @@ class ToolIndex:
         # RUFFS: planillas de Excel y documentos de Word descargables
         frozenset({"excel", "planilla", "planillas", "xlsx", "hoja de cálculo", "hoja de calculo",
                    "spreadsheet", "spreadsheets", "csv", "tabla", "tablas", "table"}):
-            {"create_spreadsheet"},
+            {"create_spreadsheet", "edit_spreadsheet"},
+        frozenset({"gráfico", "grafico", "gráficos", "graficos", "chart", "ordénalo", "ordenalo", "columna",
+                   "columnas", "celda", "celdas", "fórmula", "formula"}):
+            {"edit_spreadsheet"},
         frozenset({"word", "docx", "documento de word", "carta", "informe", "currículum", "curriculum",
                    "acta", "contrato"}):
-            {"create_word_document"},
+            {"create_word_document", "edit_word_document"},
         frozenset({"docx", "word", "editor", "importa", "importar", "import"}):
             {"manage_documents"},
         # Theme / UI control intent

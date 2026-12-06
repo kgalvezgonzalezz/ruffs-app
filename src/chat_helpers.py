@@ -147,10 +147,27 @@ def lmstudio_supports_vision(url: str, model: str) -> Optional[bool]:
     return None
 
 
+def catalog_supports_vision(model_name: str, endpoint_url: str = "") -> Optional[bool]:
+    """RUFFS: lo que dice el catálogo de OpenRouter (architecture.input_modalities)
+    o None si el modelo no está ahí / es local. Es más fiable que el nombre:
+    p. ej. deepseek-v4.1-flash sí acepta imágenes aunque su nombre no lo diga."""
+    if not model_name:
+        return None
+    if endpoint_url and _is_local_host(urlparse(endpoint_url).hostname):
+        return None
+    try:
+        from src.model_capabilities import _catalog_info
+        info = _catalog_info(model_name, endpoint_url or "", fetch=False)
+    except Exception:
+        return None
+    mods = (info or {}).get("input_modalities") or []
+    return ("image" in mods) if mods else None
+
+
 def model_supports_vision(model_name: str, endpoint_url: str = "") -> bool:
     """Whether a model accepts images, using the endpoint's reported
-    capability when available (LM Studio) and falling back to name-based
-    detection otherwise."""
+    capability when available (LM Studio), then the OpenRouter catalog
+    (RUFFS), and falling back to name-based detection otherwise."""
     if endpoint_url:
         try:
             advertised = lmstudio_supports_vision(endpoint_url, model_name or "")
@@ -158,6 +175,9 @@ def model_supports_vision(model_name: str, endpoint_url: str = "") -> bool:
             advertised = None
         if advertised is not None:
             return advertised
+    from_catalog = catalog_supports_vision(model_name, endpoint_url)
+    if from_catalog is not None:
+        return from_catalog
     return is_vision_model(model_name)
 
 

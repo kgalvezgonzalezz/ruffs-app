@@ -1180,7 +1180,8 @@ FUNCTION_TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "question": {"type": "string", "description": "What you need to know from the image, as specific as possible"},
-                    "image": {"type": "string", "description": "Attachment id shown as «[Image: name (id: X)]», a /api/generated-image/... URL, or 'last' for the most recent image in this chat (default)"},
+                    "image": {"type": "string", "description": "Attachment id shown as «[Image: name (id: X)]», a /api/generated-image/... URL, or 'last' for the most recent image in this chat (default). Can also be the id of an attached PDF (then give 'page')."},
+                    "page": {"type": "integer", "description": "Only for PDFs: page number to look at (1 = first)"},
                 },
                 "required": ["question"]
             }
@@ -1235,6 +1236,46 @@ FUNCTION_TOOL_SCHEMAS = [
                     "content": {"type": "string", "description": "The full document in Markdown"},
                 },
                 "required": ["filename", "content"]
+            }
+        }
+    },
+    # RUFFS: editar Excel y Word existentes (se ven en el editor de Office de RUFFS)
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_spreadsheet",
+            "description": "Change an existing Excel file: one created in this chat (file: 'last' or its id from /api/generated-file/<id>) or one the user attached (its attachment id). The user watches the changes live in RUFFS's spreadsheet editor. With no operations it returns the current content (use it first if you don't know the layout). Cells are A1-style. Values starting with '=' are formulas.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file": {"type": "string", "description": "'last' (default) = latest Excel in this chat, a generated file id/URL, or an attachment id"},
+                    "sheet": {"type": "string", "description": "Optional default sheet name"},
+                    "operations": {
+                        "type": "array",
+                        "description": "Applied in order. Ops: {op:'set', cell:'B2', value, type?} · {op:'set_range', start:'A2', rows:[[...]]} · {op:'append_rows', rows:[[...]]} · {op:'add_column', header, values:[...] OR formula:'=B{r}*C{r}' ({r} = row number), type?, decimals?, position?:'D'} · {op:'delete_rows', from, to} · {op:'delete_columns', from:'C', to?} · {op:'format', range:'B2:B40', type?:'currency|integer|number|percent|date|text', decimals?, bold?, fill?:'#FFF2CC', color?, align?} · {op:'sort', column:'B', descending?, header?:true} · {op:'add_chart', chart:'column|bar|line|pie', title, categories:'A2:A32', values:['B2:B32'], series_titles?, anchor?:'E2', x_title?, y_title?} · {op:'remove_charts'} · {op:'add_sheet', name} · {op:'rename_sheet', new_name} · {op:'delete_sheet', name} · {op:'freeze', cell:'A2'}",
+                        "items": {"type": "object"}
+                    },
+                },
+                "required": []
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_word_document",
+            "description": "Change an existing Word document keeping its formatting: one created in this chat ('last' or its id) or one the user attached (attachment id). The user watches the changes live in RUFFS's Word editor. Text lines use: '# Heading', '- list', '**bold**', '*italic*', '| table |'. With no operations it returns the current text.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file": {"type": "string", "description": "'last' (default), a generated file id/URL, or an attachment id"},
+                    "operations": {
+                        "type": "array",
+                        "description": "Applied in order. Ops: {op:'replace', find, replace, all?:true} · {op:'append', content} · {op:'prepend', content} · {op:'insert_after', find:'text of a heading or paragraph', content} · {op:'insert_before', find, content} · {op:'replace_paragraph', find, content} · {op:'delete', find} · {op:'rewrite', content} (whole text)",
+                        "items": {"type": "object"}
+                    },
+                },
+                "required": []
             }
         }
     },

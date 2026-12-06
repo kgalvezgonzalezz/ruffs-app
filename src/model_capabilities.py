@@ -34,21 +34,23 @@ _HOST_PREFIX = (
 )
 
 
-def _catalog_info(model: str, url: str) -> Optional[dict]:
+def _catalog_info(model: str, url: str, fetch: bool = True) -> Optional[dict]:
+    """Ficha del catálogo. ``fetch=False``: sin red (solo memoria / disco)."""
     try:
         from src import openrouter_catalog as cat
     except Exception:
         return None
     if not model:
         return None
-    info = cat.get_model_info(model)
+    lookup = cat.get_model_info if fetch else cat.peek_model_info
+    info = lookup(model)
     if info:
         return info
     if "/" not in model:
         host = (urlparse(url or "").hostname or "").lower()
         for frag, prefix in _HOST_PREFIX:
             if prefix and frag in host:
-                info = cat.get_model_info(f"{prefix}/{model}")
+                info = lookup(f"{prefix}/{model}")
                 if info:
                     return info
     return None

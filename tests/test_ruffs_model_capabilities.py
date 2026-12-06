@@ -63,3 +63,13 @@ def test_capabilities_for_dedupes_and_skips_bad_items(catalog):
     from src.model_capabilities import capabilities_for
     out = capabilities_for([{"id": "openai/gpt-4o"}, {"id": "openai/gpt-4o", "url": "x"}, "raro", {"id": ""}])
     assert list(out) == ["openai/gpt-4o"]
+
+
+def test_vision_detection_trusts_catalog_over_name(catalog):
+    from src.chat_helpers import model_supports_vision
+    # el nombre no dice «vision», pero el catálogo sí acepta imágenes
+    assert model_supports_vision("openai/gpt-4o", "https://openrouter.ai/api/v1") is True
+    # y al revés: el catálogo dice solo texto
+    assert model_supports_vision("deepseek/deepseek-v4.1-flash", "https://openrouter.ai/api/v1") is False
+    # local: no se consulta el catálogo
+    assert model_supports_vision("llava-1.6", "http://localhost:1234/v1") is True
