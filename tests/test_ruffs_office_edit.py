@@ -97,3 +97,30 @@ def test_parse_range():
     assert parse_range("'Hoja 1'!A1") == ("Hoja 1", 1, 1, 1, 1)
     with pytest.raises(ValueError):
         parse_range("hola")
+
+
+def test_new_paragraph_after_heading_is_normal(data_dir):
+    """Un párrafo nuevo después de un título no hereda el estilo del título."""
+    from docx import Document
+    from src import office_edit as oe, office_files as of
+    fid, _ = of.create_blank("ana", "docx")
+    path, _ = of.find_file("ana", fid)
+    oe.save_docx_text(path, "# Hola\n\nPrimer párrafo.\n\n- uno\n- dos\n\nFinal.\n")
+    styles = {p.text: p.style.name for p in Document(path).paragraphs if p.text}
+    assert styles["Hola"].startswith("Heading") and styles["Primer párrafo."] == "Normal"
+    assert "List" in styles["uno"] and styles["Final."] == "Normal"
+    assert oe.docx_text(path) == "# Hola\n\nPrimer párrafo.\n\n- uno\n- dos\n\nFinal.\n"
+
+
+def test_blank_files_import_and_recent(data_dir):
+    from src import office_files as of
+    x, xname = of.create_blank("ana", "xlsx")
+    of.create_blank("ana", "docx", "Mi carta")
+    assert xname == "Libro1.xlsx"
+    assert [f["name"] for f in of.list_recent("ana")][:2] in (["Mi carta.docx", "Libro1.xlsx"], ["Libro1.xlsx", "Mi carta.docx"])
+    with pytest.raises(ValueError):
+        of.import_bytes("ana", "viejo.xls", b"PK..")
+    with pytest.raises(ValueError):
+        of.import_bytes("ana", "falso.xlsx", b"no es zip")
+    fid, name, kind = of.import_bytes("ana", "tabla.xlsx", of.blank_bytes("xlsx"))
+    assert kind == "xlsx" and of.find_file("ana", fid)[1] == "tabla.xlsx"

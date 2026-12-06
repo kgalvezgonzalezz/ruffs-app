@@ -182,7 +182,7 @@ export async function create(ctx) {
       renderHeaders: true, renderFooters: true, renderFootnotes: true, useBase64URL: true,
     });
     const pages = host.querySelectorAll('section.docx').length || 1;
-    statusInfo.textContent = `Página 1 de ${pages}   ${words(text)} palabras`;
+    statusInfo.textContent = `${pages} ${pages === 1 ? 'página' : 'páginas'} · ${words(text)} palabras`;
     if (flash) host.querySelectorAll('section.docx').forEach(s => s.classList.add('ofc-word-flash'));
   }
 
