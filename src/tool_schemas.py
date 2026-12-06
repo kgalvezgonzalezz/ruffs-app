@@ -1170,6 +1170,74 @@ FUNCTION_TOOL_SCHEMAS = [
             }
         }
     },
+    # RUFFS: preguntarle a una imagen con el modelo de visión
+    {
+        "type": "function",
+        "function": {
+            "name": "look_at_image",
+            "description": "Ask the vision model a specific question about an image in this chat (attached by the user or generated). Use it when you cannot see images yourself and the text you got from the image is missing a detail, is unclear or looks misread («what is the amount on row 5?», «transcribe the small text at the bottom», «what color is the car?»). The image is already in the chat: NEVER search the disk for it.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string", "description": "What you need to know from the image, as specific as possible"},
+                    "image": {"type": "string", "description": "Attachment id shown as «[Image: name (id: X)]», a /api/generated-image/... URL, or 'last' for the most recent image in this chat (default)"},
+                },
+                "required": ["question"]
+            }
+        }
+    },
+    # RUFFS: planillas de Excel y documentos de Word descargables
+    {
+        "type": "function",
+        "function": {
+            "name": "create_spreadsheet",
+            "description": "Create a downloadable Excel file (.xlsx) from a table: «hazme un Excel/una planilla con…», tables from photos, lists, budgets, reports. Give each column a type so numbers, money and dates are real Excel values with proper format (no need to write code). The file appears in the chat with a download button. Put ALL rows; never leave placeholders.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filename": {"type": "string", "description": "File name, e.g. 'ventas-diciembre' (.xlsx is added)"},
+                    "columns": {
+                        "type": "array",
+                        "description": "Columns in order",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "header": {"type": "string"},
+                                "type": {"type": "string", "enum": ["text", "integer", "number", "currency", "percent", "date"],
+                                         "description": "integer/number/currency/percent accept text like '$1.707.929' or '1,707,929.00'; date accepts dd/mm/yyyy or yyyy-mm-dd"},
+                                "decimals": {"type": "integer", "description": "Decimals to show (currency and integer default to 0, number to 2)"},
+                                "currency_symbol": {"type": "string", "description": "Default $"},
+                                "total": {"type": "boolean", "description": "Add a SUM total for this column"},
+                            },
+                            "required": ["header"]
+                        }
+                    },
+                    "rows": {"type": "array", "description": "Rows, each an array of cell values in column order. A value starting with '=' is an Excel formula.",
+                             "items": {"type": "array", "items": {}}},
+                    "sheet_name": {"type": "string", "description": "Optional sheet name (default Hoja1)"},
+                    "totals": {"type": "boolean", "description": "Add a totals row summing every numeric/currency column"},
+                    "sheets": {"type": "array", "description": "Only for several sheets: [{name, columns, rows, totals}] instead of columns/rows", "items": {"type": "object"}},
+                },
+                "required": ["filename"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_word_document",
+            "description": "Create a downloadable Word file (.docx): letters, reports, CVs, minutes, contracts, anything the user wants «en Word». Write the content in Markdown (# headings, paragraphs, - lists, 1. lists, **bold**, *italic*, | tables |). The file appears in the chat with a download button. To write or edit a document together in the editor panel use create_document instead.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filename": {"type": "string", "description": "File name (.docx is added)"},
+                    "title": {"type": "string", "description": "Optional title shown at the top"},
+                    "content": {"type": "string", "description": "The full document in Markdown"},
+                },
+                "required": ["filename", "content"]
+            }
+        }
+    },
 ]
 
 

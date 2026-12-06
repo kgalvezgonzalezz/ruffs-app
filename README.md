@@ -68,9 +68,11 @@ Todas las versiones: [Releases](../../releases).
   modelos (las guías lo explican con capturas).
 - Para usarlo desde el móvil u otro equipo: instala Tailscale en ambos y entra
   en `http://<IP de Tailscale>:7100` (guías, pasos 10–14).
-- En **Ajustes → MCP** tienes, listos para activar: navegador, Filesystem,
-  Fetch, Git, **Computer Use** (RUFFS ve y maneja tu escritorio), **Ghidra**,
-  **REA**, **Agent Desktop**, **HyperFrames** y más. En **Prompt → Persona**
+- En **Ajustes → MCP** viene activado **Playwright (navegador visible)**: RUFFS
+  abre una ventana del navegador que ves en pantalla y puedes intervenir (por
+  ejemplo, para iniciar sesión; el perfil recuerda tus sesiones). Listos para
+  activar tienes Filesystem, Fetch, Git, **Computer Use** (RUFFS ve y maneja tu
+  escritorio), **Ghidra**, **REA**, **Agent Desktop**, **HyperFrames** y más. En **Prompt → Persona**
   está **Computer Ruffs**, la persona preparada para Computer Use.
 
 ## RUFFS para Android

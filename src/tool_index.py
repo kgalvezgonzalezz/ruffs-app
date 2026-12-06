@@ -81,6 +81,9 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "update_document": "Replace the entire active document content. ONLY for full rewrites (>50% changed). Do not use for small edits — use edit_document instead.",
     "suggest_document": "Suggest changes to the active document with explanations. For code review, proofreading, feedback requests.",
     "generate_image": "Generate an AI image from a text prompt (dibuja, crea una imagen, ilustración, logo, foto). Uses the user's own API key (OpenRouter or OpenAI). Optional model, size/aspect ratio and quality.",
+    "look_at_image": "Ask the vision model a specific question about an image in the chat (attached photo, screenshot, scanned table, receipt, generated image) when you can't see images or need a detail: read a number, small text, a row, a color. «¿qué dice la foto?», «lee la tabla de la imagen». Never search the disk for attached images.",
+    "create_spreadsheet": "Create a downloadable Excel spreadsheet (.xlsx) from a table with typed columns (text, integer, number, currency, percent, date) and optional totals: «hazme un Excel», «planilla», «hoja de cálculo», «pásalo a Excel», tables from photos, budgets, lists, reports. Shows a download button in the chat.",
+    "create_word_document": "Create a downloadable Word document (.docx) from Markdown: letters, reports, CVs, minutes, contracts, «en Word», «hazme un Word», «documento de Word». Shows a download button in the chat.",
     "edit_image": "Edit or modify an existing image (attached by the user or generated before): add or remove things, change parts, background, style, colors; combine images. «modifica esta imagen», «agrégale…», «cámbiale…», «quítale…».",
     "chat_with_model": "Send a message to a different AI model. Compare responses, get specialized help, delegate tasks.",
     "ask_teacher": "Ask a more capable model for help with a difficult problem. Escalate complex tasks.",
@@ -393,7 +396,14 @@ class ToolIndex:
         frozenset({"imagen", "imágenes", "imagenes", "foto", "fotos", "dibuja", "dibujo", "ilustración", "ilustracion",
                    "logo", "image", "picture", "draw", "illustration", "edita", "modifica", "agrégale", "agregale",
                    "cámbiale", "cambiale", "quítale", "quitale", "fondo"}):
-            {"generate_image", "edit_image"},
+            {"generate_image", "edit_image", "look_at_image"},
+        # RUFFS: planillas de Excel y documentos de Word descargables
+        frozenset({"excel", "planilla", "planillas", "xlsx", "hoja de cálculo", "hoja de calculo",
+                   "spreadsheet", "spreadsheets", "csv", "tabla", "tablas", "table"}):
+            {"create_spreadsheet"},
+        frozenset({"word", "docx", "documento de word", "carta", "informe", "currículum", "curriculum",
+                   "acta", "contrato"}):
+            {"create_word_document"},
         frozenset({"docx", "word", "editor", "importa", "importar", "import"}):
             {"manage_documents"},
         # Theme / UI control intent
@@ -514,6 +524,9 @@ _SMALL_SERVER_MAX_TOOLS = 40      # servidores pequeños: si se usa uno, entero
 _BIG_SERVER_TOP = 25              # servidores grandes nombrados: las más relevantes
 _SERVER_ALIASES = {
     "computer_use": ("computer use", "computer ruffs", "computer-use", "computer_use"),
+    # RUFFS: navegador visible (Playwright MCP del catálogo)
+    "playwright": ("playwright", "navegador", "browser", "abre la página", "abre la pagina",
+                   "abre el sitio", "entra a la página", "entra a la pagina", "en el navegador"),
     "ghidra": ("ghidra",),
     "rea": ("rea", "reverse engineering"),
     "agent_desktop": ("agent desktop", "agent-desktop"),

@@ -1643,6 +1643,50 @@ async def do_edit_image(content: str, session_id: Optional[str] = None, owner: O
     return res
 
 
+async def do_look_at_image(content: str, session_id: Optional[str] = None, owner: Optional[str] = None) -> Dict:
+    """RUFFS: preguntarle algo concreto a una imagen con el modelo de visión.
+
+    Sirve sobre todo a los modelos que no ven imágenes: la foto adjunta llega
+    como texto, y si falta un detalle («¿el día 5 dice 848.400 o 848,40?») el
+    agente lo pregunta aquí en vez de buscar el archivo por el disco.
+
+    Content: JSON {"question": "...", "image": "<id|url|last>"} o, en formato
+    de bloque, línea 1 = pregunta y línea 2 = imagen (por defecto «last»)."""
+    import asyncio
+    from src import image_gen
+    from src.document_processor import VL_QUESTION_PROMPT, vl_ask
+
+    question, ref = "", ""
+    text = (content or "").strip()
+    try:
+        args = json.loads(text)
+    except (ValueError, TypeError):
+        args = None
+    if isinstance(args, dict):
+        question = str(args.get("question") or args.get("prompt") or "").strip()
+        img = args.get("image") or args.get("images") or ""
+        ref = " ".join(map(str, img)) if isinstance(img, list) else str(img)
+    else:
+        lines = text.split("\n")
+        question = lines[0].strip() if lines else ""
+        ref = lines[1].strip() if len(lines) > 1 else ""
+    if not question:
+        return {"error": "Falta la pregunta: qué quieres saber de la imagen.", "exit_code": 1}
+    refs = image_gen.parse_refs(ref)[:1] if ref.strip() else ["last"]
+    images, missing = image_gen.load_images(refs, owner, session_id)
+    if not images:
+        return {"error": "No encontré esa imagen" + (f" ({', '.join(missing)})" if missing else "") +
+                ". Usa el id que aparece en «[Image: … (id: …)]» o «last» para la última del chat. "
+                "No la busques en el disco: si no está en el chat, pídesela a la persona.", "exit_code": 1}
+    data, mime = images[0]
+    res = await asyncio.to_thread(vl_ask, data, mime, VL_QUESTION_PROMPT.format(question=question))
+    answer = (res.get("text") or "").strip()
+    if not answer or answer.startswith("["):
+        return {"error": answer or "El modelo de visión no respondió.", "exit_code": 1}
+    model = res.get("model") or ""
+    return {"output": answer + (f"\n\n(visto con {model})" if model else ""), "exit_code": 0}
+
+
 # ---------------------------------------------------------------------------
 # Dispatcher (called from agent_tools.execute_tool_block)
 # ---------------------------------------------------------------------------

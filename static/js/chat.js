@@ -2160,6 +2160,14 @@ import createResearchSynapse from './researchSynapse.js';
                   // Notify gallery to refresh if open
                   window.dispatchEvent(new CustomEvent('gallery-refresh'));
                 }
+                // --- RUFFS: planilla / Word creados → tarjeta de descarga ---
+                if (json.file_url) {
+                  const card = chatRenderer.buildFileCard(json);
+                  if (card) {
+                    document.getElementById('chat-history').appendChild(card);
+                    uiModule.scrollHistory();
+                  }
+                }
                 // --- Render browser screenshots in tool output ---
                 if (json.screenshot && currentToolBubble) {
                   const contentEl = currentToolBubble.querySelector('.agent-thread-content');

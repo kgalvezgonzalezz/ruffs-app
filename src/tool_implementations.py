@@ -1858,7 +1858,8 @@ async def do_manage_settings(content: str, owner: Optional[str] = None) -> Dict:
             # Tool-toggle actions. These edit settings.json:disabled_tools
             # (the global list read on every chat request) rather than
             # prefs.json. Friendly aliases accepted: "shell" -> "bash",
-            # "search" -> "web_search", "browser" -> "builtin_browser",
+            # "search" -> "web_search", "browser" -> "builtin_browser" (RUFFS:
+            # apaga el servidor Playwright del catálogo; ver agent_loop),
             # "documents" -> the document tool set, "memory" ->
             # manage_memory, etc.
             from src.settings import get_setting, save_settings, load_settings

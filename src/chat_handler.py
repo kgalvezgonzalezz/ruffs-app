@@ -236,8 +236,8 @@ class ChatHandler:
                             f"{enhanced_message}\n\n[Image: {file_info['name']} (id: {att_id})"
                             " — attached by the user in this message. You cannot see images, so"
                             " RUFFS already read it for you; this is its full content. Do not"
-                            " search for the file. If something you need is missing or unclear,"
-                            f" say so and ask the user.]\n{vl_desc}"
+                            " search for the file. If a detail you need is missing or unclear,"
+                            f" ask the look_at_image tool (image {att_id}) or ask the user.]\n{vl_desc}"
                         )
                         # Surface the description to the client live so it renders as a
                         # collapsible "image description" on the user bubble (not just

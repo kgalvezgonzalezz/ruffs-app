@@ -74,36 +74,41 @@ _BUILTIN_SERVERS = {
     "email":      ("mcp_servers/email_server.py",      "Built-in: Email"),
 }
 
-# RUFFS: versión fija del MCP de navegador (la que precargan los instaladores,
-# así coincide con la caché de npx) y navegador según el sistema:
-#   Windows → Microsoft Edge (viene con Windows; nada que descargar).
-#   macOS   → Chromium de Playwright si el instalador lo descargó
-#             (PLAYWRIGHT_BROWSERS_PATH); si no, Chrome por defecto.
+# RUFFS: versión fija del MCP de navegador (Playwright MCP de Microsoft, la que
+# precargan los instaladores, así coincide con la caché de npx). Desde 1.2.0 ya
+# no es un servidor integrado (iba siempre --headless: el navegador no se veía):
+# es la entrada «playwright» del catálogo (src/mcp_catalog.py), un servidor MCP
+# normal de Ajustes → MCP que abre un navegador visible.
 # RUFFS_PLAYWRIGHT_MCP y RUFFS_MCP_BROWSER permiten cambiarlo desde .env.
 PLAYWRIGHT_MCP_PACKAGE = os.environ.get("RUFFS_PLAYWRIGHT_MCP", "@playwright/mcp@0.0.85")
 
 
-def _browser_mcp_args() -> list:
-    args = ["-y", PLAYWRIGHT_MCP_PACKAGE, "--headless", "--caps", "vision"]
+def browser_choice() -> str:
+    """Navegador para Playwright MCP según el sistema:
+      Windows → Microsoft Edge (viene con Windows; nada que descargar).
+      macOS   → Chromium de Playwright si el instalador lo descargó
+                (PLAYWRIGHT_BROWSERS_PATH); si no, Chrome por defecto.
+    """
     browser = (os.environ.get("RUFFS_MCP_BROWSER") or "").strip()
     if not browser:
         if IS_WINDOWS:
             browser = "msedge"
         elif sys.platform == "darwin" and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
             browser = "chromium"
-    if browser:
-        args += ["--browser", browser]
-    return args
+    return browser
 
 
-# NPX-based built-in servers (run via npx, not Python)
-_BUILTIN_NPX_SERVERS = {
-    "builtin_browser": {
-        "name": "Built-in: Browser",
-        "command": "npx",
-        "args": _browser_mcp_args(),
-    },
-}
+def has_display() -> bool:
+    """¿Se puede abrir una ventana? (Linux sin escritorio, p. ej. Docker: no)."""
+    if IS_WINDOWS or sys.platform == "darwin":
+        return True
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+# NPX-based built-in servers (run via npx, not Python). RUFFS: vacío desde que
+# el navegador pasó al catálogo; se conserva el mecanismo por si vuelve a hacer
+# falta un integrado por npx.
+_BUILTIN_NPX_SERVERS: dict = {}
 
 # Global flag to disable MCP if there are compatibility issues
 MCP_DISABLED = os.environ.get("ODYSSEUS_DISABLE_MCP", "").lower() in ("1", "true", "yes")
@@ -195,7 +200,8 @@ async def register_builtin_servers(mcp_manager):
             except BaseException as e:
                 logger.warning(f"Built-in NPX server {cfg['name']} error: {type(e).__name__}: {e}")
 
-    asyncio.create_task(_start_npx_servers())
+    if _BUILTIN_NPX_SERVERS:
+        asyncio.create_task(_start_npx_servers())
 
 
 def _npx_package_from_args(args):

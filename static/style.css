@@ -5734,6 +5734,38 @@ body.bg-pattern-sparkles {
       text-align: center;
     }
 
+    /* RUFFS: archivos creados por el agente (Excel / Word) */
+    .generated-file-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      max-width: 560px;
+      background: color-mix(in srgb, var(--fg) 3%, transparent);
+    }
+    .generated-file-head { display: flex; align-items: center; gap: 10px; }
+    .generated-file-icon {
+      flex: none; width: 34px; height: 34px; border-radius: 7px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 700; color: #fff; background: #1d7044;
+    }
+    .generated-file-docx .generated-file-icon { background: #2b5797; }
+    .generated-file-info { flex: 1; min-width: 0; }
+    .generated-file-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .generated-file-meta { font-size: 0.8rem; opacity: 0.65; }
+    .generated-file-download {
+      flex: none; padding: 6px 12px; border-radius: 7px; text-decoration: none;
+      border: 1px solid var(--accent, var(--border)); color: var(--accent, var(--fg));
+      font-size: 0.85rem; font-weight: 600;
+    }
+    .generated-file-download:hover { background: color-mix(in srgb, var(--accent, var(--fg)) 12%, transparent); }
+    .generated-file-preview { margin-top: 8px; overflow-x: auto; }
+    .generated-file-preview table { border-collapse: collapse; font-size: 0.8rem; width: max-content; min-width: 100%; }
+    .generated-file-preview th, .generated-file-preview td {
+      border: 1px solid var(--border); padding: 3px 8px; text-align: left; white-space: nowrap;
+    }
+    .generated-file-preview th { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+    .generated-file-more { font-size: 0.75rem; opacity: 0.6; margin-top: 4px; }
+
     /* Setup wizard */
     .setup-wizard { padding: 16px; max-width: 500px; }
     .setup-wizard .setup-title { font-size: 1.1rem; font-weight: 600; margin-bottom: 12px; color: var(--fg); }

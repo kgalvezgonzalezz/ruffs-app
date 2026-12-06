@@ -292,6 +292,22 @@ Generate an image. Line 1 = description, line 2 = model name, line 3 = WxH (e.g.
 ```
 Edit an existing image (attached by the user or generated before). Line 2 defaults to the most recent image in this chat.""",
 
+    "look_at_image": """```look_at_image
+<question about the image>
+<image: attachment id, /api/generated-image/... URL, or last>
+```
+Ask the vision model about an image in this chat when you can't see it yourself or the text you got from it lacks a detail. Never search the disk for an attached image.""",
+
+    "create_spreadsheet": """```create_spreadsheet
+{"filename": "ventas", "columns": [{"header": "Fecha", "type": "date"}, {"header": "Monto", "type": "currency"}], "rows": [["01/12/2026", "$1.707.929"]], "totals": true}
+```
+Create a downloadable Excel (.xlsx). Column types: text, integer, number, currency, percent, date (values like '$1.707.929' are converted). Include every row.""",
+
+    "create_word_document": """```create_word_document
+{"filename": "informe", "title": "Informe", "content": "# Título\\n\\nTexto en **Markdown**, listas y | tablas |"}
+```
+Create a downloadable Word (.docx) from Markdown.""",
+
     "chat_with_model": "- ```chat_with_model``` — Ask a DIFFERENT AI model and relay its answer. Line 1 = model name (or 'model@endpoint'), rest = your message. Use when the user says 'ask <model>', 'what does <model> think', or wants to compare/their answer from another model.",
     "ask_teacher": "- ```ask_teacher``` — Escalate a hard question to a more capable model. Line 1 = model name or 'auto', rest = the question. Use when stuck or need expert knowledge.",
     "list_models": "- ```list_models``` — Show all available AI models across all endpoints. Use when user asks what models are available.",
@@ -1378,6 +1394,10 @@ _VERIFIER_EFFECTFUL_TOOLS = {
 }
 _VERIFIER_MAX_ROUNDS = 2  # cap re-verify cycles per turn — never loop forever
 
+# RUFFS: lo que devuelven create_spreadsheet / create_word_document para que el
+# chat muestre la tarjeta del archivo (en vivo y al recargar el historial).
+_FILE_RESULT_KEYS = ("file_url", "file_name", "file_kind", "file_size", "file_preview")
+
 
 def _build_actions_snapshot(tool_events: list, limit: int = 8000) -> str:
     """Compact record of what the agent actually did this turn, for the
@@ -1522,6 +1542,16 @@ async def stream_agent_loop(
     # not just the latest message, so short follow-ups don't drop just-used tools.
     _retrieval_query = _recent_context_for_retrieval(messages) or _last_user
     _mcp_disabled_map = _load_mcp_disabled_map() if mcp_mgr else {}
+    # RUFFS: «builtin_browser» (permiso can_use_browser, Ajustes → herramientas
+    # «browser») sigue significando «sin navegador»: desde 1.2.0 el navegador es
+    # el servidor Playwright del catálogo, así que se apagan sus herramientas.
+    if mcp_mgr and "builtin_browser" in disabled_tools:
+        from src.mcp_catalog import BROWSER_SERVER_ID
+        _bt = {t.get("name") for t in ((getattr(mcp_mgr, "_tools", None) or {}).get(BROWSER_SERVER_ID) or [])
+               if t.get("name")}
+        if _bt:
+            _mcp_disabled_map = dict(_mcp_disabled_map)
+            _mcp_disabled_map[BROWSER_SERVER_ID] = set(_mcp_disabled_map.get(BROWSER_SERVER_ID, set())) | _bt
     prep_timings["request_setup"] = time.time() - _t0
 
     # RAG-based tool selection: retrieve relevant tools for this query.
@@ -1749,6 +1779,8 @@ async def stream_agent_loop(
     _ruffs_rounds_exhausted = False
     from src.tool_guard import TurnToolGuard
     _tool_guard = TurnToolGuard()  # RUFFS: frena consultas repetidas y fallos repetidos
+    from src.progress_guard import ProgressGuard, STOP_MESSAGE as _PROGRESS_STOP
+    _progress = ProgressGuard()  # RUFFS: rondas sin avance aunque cada llamada sea distinta
     _ruffs_cost_capped = False  # RUFFS: pausado por el tope de gasto del mensaje
     from src.ruffs_config import AGENT_MAX_COST_USD as _RUFFS_MAX_COST
     total_tool_calls = 0  # for budget enforcement
@@ -2495,6 +2527,10 @@ async def stream_agent_loop(
             for k in ("image_url", "image_prompt", "image_model", "image_size", "image_quality"):
                 if k in result:
                     tool_output_data[k] = result[k]
+            # RUFFS: planilla / Word creados → tarjeta con botón de descarga
+            for k in _FILE_RESULT_KEYS:
+                if result.get(k) is not None:
+                    tool_output_data[k] = result[k]
             # Forward screenshots from browser tools (base64 images)
             if result.get("images"):
                 img = result["images"][0]
@@ -2546,11 +2582,15 @@ async def stream_agent_loop(
             if result.get("doc_id"):
                 tool_event["doc_id"] = result["doc_id"]
                 tool_event["doc_title"] = result.get("title", "")
+            for _fk in _FILE_RESULT_KEYS:
+                if result.get(_fk) is not None:
+                    tool_event[_fk] = result[_fk]
             # Persist the file-write/edit diff so it re-renders on reload — without
             # this the diff shows live but vanishes from saved history.
             if result.get("diff"):
                 tool_event["diff"] = result["diff"]
             tool_events.append(tool_event)
+            _progress.record(block.tool_type, block.content, result)
             if block.tool_type in _VERIFIER_EFFECTFUL_TOOLS:
                 _effectful_used = True
 
@@ -2567,6 +2607,15 @@ async def stream_agent_loop(
                              tool_results, tool_result_texts, used_native, round_num,
                              round_reasoning=round_reasoning,
                              images=round_images if (round_images and _tool_images_ok(model, endpoint_url)) else None)
+
+        # RUFFS: ¿lleva varias rondas sin avanzar (buscando algo que no aparece,
+        # o fallando una y otra vez) aunque cada llamada sea distinta? Entonces
+        # la siguiente ronda va sin herramientas: que pare y pregunte.
+        _pg_reason = _progress.finish_round(_real_text)
+        if _pg_reason and not _force_answer:
+            logger.warning(f"[agent] sin avance en la ronda {round_num}: {_pg_reason}")
+            _force_answer = True
+            messages.append({"role": "system", "content": _PROGRESS_STOP.format(reason=_pg_reason)})
 
         # RUFFS: tope de gasto por mensaje. Se comprueba entre rondas (los
         # resultados de esta ya están en el historial) para pausar limpio.

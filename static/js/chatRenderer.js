@@ -1068,6 +1068,82 @@ document.addEventListener('click', function(e) {
 /**
  * Build a generated-image bubble element.
  */
+/**
+ * RUFFS: tarjeta de un archivo creado por el agente (create_spreadsheet /
+ * create_word_document): nombre, tamaño, botón de descarga y, en planillas,
+ * las primeras filas. Solo acepta enlaces /api/generated-file/<id>.
+ */
+export function buildFileCard(ev) {
+  const url = String(ev && ev.file_url || '');
+  if (!/^\/api\/generated-file\/[0-9a-f]{32}$/.test(url)) return null;
+  const kind = ev.file_kind === 'docx' ? 'docx' : 'xlsx';
+  const name = String(ev.file_name || (kind === 'docx' ? 'documento.docx' : 'planilla.xlsx'));
+  const wrap = document.createElement('div');
+  wrap.className = 'msg msg-ai generated-file-wrap';
+  const card = document.createElement('div');
+  card.className = 'generated-file-card generated-file-' + kind;
+  const head = document.createElement('div');
+  head.className = 'generated-file-head';
+  const icon = document.createElement('span');
+  icon.className = 'generated-file-icon';
+  icon.textContent = kind === 'docx' ? 'W' : 'X';
+  icon.setAttribute('aria-hidden', 'true');
+  const info = document.createElement('div');
+  info.className = 'generated-file-info';
+  const title = document.createElement('div');
+  title.className = 'generated-file-name';
+  title.textContent = name;
+  const meta = document.createElement('div');
+  meta.className = 'generated-file-meta';
+  const size = Number(ev.file_size) || 0;
+  const sizeLabel = size ? (size < 1048576 ? Math.max(1, Math.round(size / 1024)) + ' KB' : (size / 1048576).toFixed(1) + ' MB') : '';
+  const prev = ev.file_preview && typeof ev.file_preview === 'object' ? ev.file_preview : null;
+  const rowsLabel = prev && prev.total_rows != null ? prev.total_rows + (prev.total_rows === 1 ? ' fila' : ' filas') : '';
+  meta.textContent = [kind === 'docx' ? 'Documento de Word' : 'Planilla de Excel', rowsLabel, sizeLabel].filter(Boolean).join(' · ');
+  info.append(title, meta);
+  const dl = document.createElement('a');
+  dl.className = 'generated-file-download';
+  dl.href = url;
+  dl.setAttribute('download', name);
+  dl.textContent = 'Descargar';
+  head.append(icon, info, dl);
+  card.appendChild(head);
+  if (prev && Array.isArray(prev.columns) && Array.isArray(prev.rows) && prev.rows.length) {
+    const scroller = document.createElement('div');
+    scroller.className = 'generated-file-preview';
+    const table = document.createElement('table');
+    const thead = document.createElement('thead');
+    const hr = document.createElement('tr');
+    for (const c of prev.columns.slice(0, 12)) {
+      const th = document.createElement('th');
+      th.textContent = String(c);
+      hr.appendChild(th);
+    }
+    thead.appendChild(hr);
+    const tbody = document.createElement('tbody');
+    for (const r of prev.rows.slice(0, 8)) {
+      const tr = document.createElement('tr');
+      for (let i = 0; i < Math.min(prev.columns.length, 12); i++) {
+        const td = document.createElement('td');
+        td.textContent = r && r[i] != null ? String(r[i]) : '';
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    table.append(thead, tbody);
+    scroller.appendChild(table);
+    card.appendChild(scroller);
+    if (prev.total_rows > prev.rows.length) {
+      const more = document.createElement('div');
+      more.className = 'generated-file-more';
+      more.textContent = 'Vista previa: ' + prev.rows.length + ' de ' + prev.total_rows + ' filas';
+      card.appendChild(more);
+    }
+  }
+  wrap.appendChild(card);
+  return wrap;
+}
+
 export function buildImageBubble(imageUrl, prompt, model, size, quality, imageId) {
   var esc = uiModule.esc;
   const wrap = document.createElement('div');
@@ -2037,6 +2113,10 @@ export function addMessage(role, content, modelName, metadata) {
             if (ev.image_url) {
               box.appendChild(buildImageBubble(ev.image_url, ev.image_prompt, ev.image_model, ev.image_size, ev.image_quality, ev.image_id));
             }
+            if (ev.file_url) {
+              const card = buildFileCard(ev);
+              if (card) box.appendChild(card);
+            }
           }
         }
       }
@@ -2357,6 +2437,7 @@ const chatRenderer = {
   buildFindingsBox,
   appendReportButton,
   buildImageBubble,
+  buildFileCard,
   hideWelcomeScreen,
   showWelcomeScreen,
   createMsgFooter,

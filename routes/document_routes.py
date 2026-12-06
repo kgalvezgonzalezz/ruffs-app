@@ -288,6 +288,30 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         finally:
             db.close()
 
+    # ---- GET /api/generated-file/{file_id} ----  (RUFFS)
+    @router.get("/api/generated-file/{file_id}")
+    async def generated_file(file_id: str, request: Request, inline: bool = False):
+        """Planillas (.xlsx) y documentos de Word (.docx) que creó el agente.
+        Solo su dueño puede descargarlos."""
+        import urllib.parse
+        from fastapi.responses import FileResponse
+        from src import office_files
+
+        found = office_files.find_file(get_current_user(request), file_id)
+        if not found:
+            raise HTTPException(404, "Archivo no encontrado")
+        path, name = found
+        ext = name.rsplit(".", 1)[-1].lower()
+        fname = urllib.parse.quote(name)
+        return FileResponse(
+            path,
+            media_type=office_files.KINDS.get(ext, "application/octet-stream"),
+            headers={
+                "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{fname}",
+                "Cache-Control": "no-store",
+            },
+        )
+
     # ---- GET /api/document/{doc_id}/export-docx ----  (RUFFS)
     @router.get("/api/document/{doc_id}/export-docx")
     async def export_docx(doc_id: str, request: Request, inline: bool = False):

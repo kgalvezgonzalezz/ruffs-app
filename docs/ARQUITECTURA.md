@@ -128,8 +128,11 @@ turno va en modo **chat** (sin herramientas) o **agente**.
 Hay dos tipos:
 
 1. **Integrados** (`src/builtin_mcp.py`): los que trae el proyecto en
-   `mcp_servers/` (email, memoria, RAG, imágenes) y el navegador
-   (`@playwright/mcp`, solo si ya está en la caché de npx). Arrancan solos.
+   `mcp_servers/` (email, memoria, RAG). Arrancan solos.
+   El navegador ya no es integrado (desde 1.2.0): es la entrada
+   `catalog_playwright` del catálogo (`src/mcp_catalog.py`), Playwright MCP con
+   ventana visible y perfil propio; llega activado si `@playwright/mcp` ya está
+   en la caché de npx.
 2. **Del usuario**: los que añades en Ajustes → MCP. Se guardan en la tabla
    `mcp_servers` de `data/app.db` y se conectan al arrancar.
 

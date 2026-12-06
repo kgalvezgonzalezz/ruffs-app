@@ -296,9 +296,37 @@ VL_TRANSCRIBE_PROMPT = (
 )
 
 
+VL_QUESTION_PROMPT = (
+    "Another assistant that cannot see images is asking about this image. "
+    "Answer its question precisely and only from what is visible. Copy text and "
+    "numbers exactly as written (same separators and symbols). If the answer is "
+    "not visible or not readable, say so plainly instead of guessing.\n\n"
+    "Question: {question}"
+)
+
+
 def analyze_image_with_vl_result(image_path: str) -> dict:
     """Analyze an image and return both text and the model that produced it."""
     logger.info(f"Analyzing image with VL model: {image_path}")
+    try:
+        with open(image_path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        logger.error(f"VL model unavailable: {e}")
+        return {"text": "[VL model unavailable - image not analyzed]", "model": ""}
+    ext = os.path.splitext(image_path)[1].lower()
+    mime_map = {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".gif": "gif", ".webp": "webp"}
+    # RUFFS: el texto que sale de aquí es lo único que ve un modelo sin visión.
+    # Con «Describe this image» devolvía un resumen con un par de cifras de
+    # ejemplo, y el agente se ponía a buscar la foto por el disco para leer el
+    # resto. Hay que transcribir todo.
+    return vl_ask(data, "image/" + mime_map.get(ext, "jpeg"), VL_TRANSCRIBE_PROMPT)
+
+
+def vl_ask(image_bytes: bytes, mime: str, prompt: str) -> dict:
+    """RUFFS: manda una imagen y una instrucción al modelo de visión (con sus
+    fallbacks). Devuelve {"text", "model"}; si no hay visión, el texto empieza
+    por «[» y explica el motivo."""
     try:
         settings = _load_vl_settings()
         if not settings.get("vision_enabled", True):
@@ -310,23 +338,13 @@ def analyze_image_with_vl_result(image_path: str) -> dict:
         except ValueError:
             return {"text": "[No vision model configured — set one in Settings → Vision]", "model": vl_model or ""}
 
-        with open(image_path, "rb") as f:
-            img_data = base64.b64encode(f.read()).decode("utf-8")
-
-        ext = os.path.splitext(image_path)[1].lower()
-        mime_map = {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".gif": "gif", ".webp": "webp"}
-        img_format = mime_map.get(ext, "jpeg")
-
+        img_data = base64.b64encode(image_bytes).decode("utf-8")
         vl_messages = [
             {
                 "role": "user",
                 "content": [
-                    # RUFFS: el texto que sale de aquí es lo único que ve un modelo
-                    # sin visión. Con «Describe this image» devolvía un resumen con
-                    # un par de cifras de ejemplo, y el agente se ponía a buscar la
-                    # foto por el disco para leer el resto. Hay que transcribir todo.
-                    {"type": "text", "text": VL_TRANSCRIBE_PROMPT},
-                    {"type": "image_url", "image_url": {"url": f"data:image/{img_format};base64,{img_data}"}},
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime or 'image/jpeg'};base64,{img_data}"}},
                 ],
             }
         ]

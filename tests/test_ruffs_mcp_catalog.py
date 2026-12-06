@@ -17,6 +17,7 @@ def db(tmp_path, monkeypatch):
     Session = sessionmaker(bind=engine)
     monkeypatch.setattr(database, "SessionLocal", Session)
     monkeypatch.setattr(cat, "_MARKER", str(tmp_path / "data" / ".mcp_catalog_v1"))
+    monkeypatch.setattr(cat, "_npx_cached", lambda pkg: False)   # sin npx en las pruebas
     monkeypatch.delenv("RUFFS_MCP_CATALOG", raising=False)
     return Session
 
@@ -58,19 +59,38 @@ def test_catalog_can_be_disabled(db, monkeypatch):
     assert seed_mcp_catalog() == 0
 
 
-def test_browser_mcp_is_pinned_and_uses_a_present_browser(monkeypatch):
+def test_playwright_is_pinned_visible_and_uses_a_present_browser(monkeypatch):
+    """1.2.0: el navegador es Playwright MCP del catálogo, con ventana visible."""
     import importlib
     import src.builtin_mcp as b
+    import src.mcp_catalog as cat
 
     monkeypatch.delenv("RUFFS_MCP_BROWSER", raising=False)
     monkeypatch.delenv("RUFFS_PLAYWRIGHT_MCP", raising=False)
     importlib.reload(b)
-    args = b._browser_mcp_args()
+    assert b._BUILTIN_NPX_SERVERS == {}                       # ya no hay «Built-in: Browser»
+    e = cat._playwright_entry()
+    args = e["args"]
     assert "@playwright/mcp@0.0.85" in args and "@playwright/mcp@latest" not in args
+    assert "--user-data-dir" in args and args[args.index("--user-data-dir") + 1].endswith("playwright-profile")
     if b.IS_WINDOWS:
-        assert args[-2:] == ["--browser", "msedge"]
+        assert args[args.index("--browser") + 1] == "msedge"
+        assert "--headless" not in args                        # el navegador se ve
     monkeypatch.setenv("RUFFS_MCP_BROWSER", "firefox")
-    assert b._browser_mcp_args()[-2:] == ["--browser", "firefox"]
+    assert b.browser_choice() == "firefox"
+
+
+def test_playwright_seeded_enabled_only_when_cached(db, monkeypatch):
+    import src.mcp_catalog as cat
+    from core.database import McpServer
+
+    monkeypatch.setattr(cat, "_npx_cached", lambda pkg: pkg.startswith("@playwright/mcp@"))
+    cat.seed_mcp_catalog()
+    s = db()
+    rows = {r.id: r for r in s.query(McpServer).all()}
+    assert rows[cat.BROWSER_SERVER_ID].is_enabled is True
+    assert all(not r.is_enabled for k, r in rows.items() if k != cat.BROWSER_SERVER_ID)
+    s.close()
 
 
 def test_old_installs_receive_only_the_new_entries(db, tmp_path):

@@ -273,9 +273,9 @@ jobs:
           if (-not (Test-Path "$dir\tools\uvx.exe")) { throw "Falta uvx.exe" }
           $readLog = { (Get-Content $runLog -Raw -ErrorAction SilentlyContinue) + "" }
           $mcpLog = & $readLog
-          for ($k = 0; $k -lt 60 -and $mcpLog -notmatch "Built-in: Browser \(builtin_browser\) - \d+ tools"; $k++) { Start-Sleep 2; $mcpLog = & $readLog }
+          for ($k = 0; $k -lt 60 -and $mcpLog -notmatch "\(catalog_playwright\) - \d+ tools"; $k++) { Start-Sleep 2; $mcpLog = & $readLog }
           ($mcpLog -split "`n") | Where-Object { $_ -match "MCP server connected|catálogo" }
-          if ($mcpLog -notmatch "Built-in: Browser \(builtin_browser\) - \d+ tools") { throw "El MCP de navegador no conectó" }
+          if ($mcpLog -notmatch "\(catalog_playwright\) - \d+ tools") { throw "El MCP de navegador (Playwright) no conectó" }
           # Acceso por la IP de red (0.0.0.0) y primera cuenta rechazada desde fuera.
           $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
           "IP de red: $ip"

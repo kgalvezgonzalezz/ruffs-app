@@ -2,7 +2,8 @@
 
 Se añaden a Ajustes → MCP **desactivados**: aparecen listos para activarlos
 con un clic, pero no arrancan (ni descargan nada) hasta que el usuario los
-activa. Usan solo lo que instala RUFFS:
+activa. Excepción: **Playwright** (navegador) llega activado si los
+instaladores ya dejaron su paquete en la caché de npx; si no, desactivado. Usan solo lo que instala RUFFS:
 
   * ``npx``  → Node.js portátil de la instalación (tools/node).
   * ``uvx``  → el uv incluido (tools/uvx), que trae su propio Python.
@@ -27,6 +28,9 @@ import os
 logger = logging.getLogger(__name__)
 
 _MARKER = os.path.join("data", ".mcp_catalog_v1")
+# Servidor del navegador (Playwright). Lo usa agent_loop para el permiso
+# «sin navegador» (builtin_browser).
+BROWSER_SERVER_ID = "catalog_playwright"
 # Claves que sembraba la primera versión del catálogo (marca en texto plano).
 _V1_KEYS = ["filesystem", "fetch", "time", "git", "sequential_thinking", "notion"]
 
@@ -35,10 +39,52 @@ def _home() -> str:
     return os.path.expanduser("~")
 
 
+def _playwright_entry() -> dict:
+    """Playwright MCP (github.com/microsoft/playwright-mcp) con navegador
+    VISIBLE: la persona ve lo que hace RUFFS y puede intervenir (iniciar
+    sesión, resolver un captcha). Perfil propio y persistente, así las sesiones
+    iniciadas se recuerdan. Solo sin pantalla (Linux sin escritorio / Docker)
+    va --headless."""
+    from src.builtin_mcp import PLAYWRIGHT_MCP_PACKAGE, browser_choice, has_display
+    from src.constants import DATA_DIR
+
+    args = ["-y", PLAYWRIGHT_MCP_PACKAGE]
+    browser = browser_choice()
+    if browser:
+        args += ["--browser", browser]
+    args += ["--user-data-dir", os.path.abspath(os.path.join(DATA_DIR, "playwright-profile"))]
+    if not has_display():
+        args.append("--headless")
+    return {
+        "key": "playwright",
+        "name": "Playwright (navegador visible)",
+        "command": "npx",
+        "args": args,
+        "package": "@playwright/mcp",
+        "enabled": "if_cached",
+    }
+
+
+def _npx_cached(package_spec: str) -> bool:
+    """¿El paquete ya está en la caché de npx? (no descarga nada)."""
+    import asyncio
+    from src.builtin_mcp import _find_npx, _is_npx_package_cached
+    try:
+        return asyncio.run(_is_npx_package_cached(_find_npx(), package_spec, timeout_s=15))
+    except RuntimeError:   # ya hay un bucle de eventos en este hilo
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(1) as ex:
+            return ex.submit(lambda: asyncio.run(
+                _is_npx_package_cached(_find_npx(), package_spec, timeout_s=15))).result()
+    except Exception:
+        return False
+
+
 def catalog() -> list[dict]:
     """Entradas del catálogo. ``package`` identifica el servidor para no
     duplicar uno que el usuario ya haya añadido por su cuenta."""
     return [
+        _playwright_entry(),
         {
             "key": "filesystem",
             "name": "Filesystem (archivos de tu carpeta personal)",
@@ -178,6 +224,10 @@ def seed_mcp_catalog(force: bool = False) -> int:
             if (sid in ids or entry["name"].lower() in names
                     or entry["package"].lower() in blob):
                 continue
+            enabled = entry.get("enabled") is True
+            if entry.get("enabled") == "if_cached":
+                pkg = next((a for a in entry["args"] if a.startswith(entry["package"])), entry["package"])
+                enabled = _npx_cached(pkg)
             db.add(McpServer(
                 id=sid,
                 name=entry["name"],
@@ -185,7 +235,7 @@ def seed_mcp_catalog(force: bool = False) -> int:
                 command=entry["command"],
                 args=json.dumps(entry["args"]),
                 env=json.dumps(entry.get("env") or {}),
-                is_enabled=False,
+                is_enabled=enabled,
             ))
             added += 1
         db.commit()

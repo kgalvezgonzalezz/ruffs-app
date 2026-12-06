@@ -1185,6 +1185,16 @@ async def execute_tool_block(
             result = {**result, "output": result.get("results", ""), "exit_code": 0}
         else:
             result = {**result, "exit_code": 1}
+    elif tool == "look_at_image":
+        from src.ai_interaction import do_look_at_image
+        desc = "look_at_image"
+        result = await do_look_at_image(content, session_id=session_id, owner=owner)
+    elif tool in ("create_spreadsheet", "create_word_document"):
+        from src import office_files
+        fn = (office_files.tool_create_spreadsheet if tool == "create_spreadsheet"
+              else office_files.tool_create_word_document)
+        result = await asyncio.to_thread(fn, content, owner)
+        desc = f"{tool}: {result.get('file_name') or 'error'}"
     elif tool in _MCP_TOOL_MAP:
         first_line = content.split(chr(10))[0][:80]
         desc = f"{tool}: {first_line}"
