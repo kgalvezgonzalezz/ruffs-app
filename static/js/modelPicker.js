@@ -254,6 +254,75 @@ function _initModelPickerDropdown() {
     let slug = slash > 0 ? mid.substring(0, slash) : 'other';
     return _PROVIDER_ALIAS[slug] || slug;
   }
+  // ── RUFFS: capacidades de cada modelo (ve imágenes, herramientas, contexto,
+  // precio). Se piden una vez por modelo a /api/models/capabilities y se
+  // guardan en memoria; al llegar, la lista se vuelve a dibujar. ──
+  const _caps = new Map();
+  let _capsInflight = false;
+  function _ensureCaps(all) {
+    if (_capsInflight) return;
+    const missing = all.filter(m => !_caps.has(m.mid));
+    if (!missing.length) return;
+    _capsInflight = true;
+    fetch(`${API_BASE}/api/models/capabilities`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ models: missing.map(m => ({ id: m.mid, url: m.url || '' })) }),
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        const got = (data && data.capabilities) || {};
+        missing.forEach(m => _caps.set(m.mid, got[m.mid] || {}));
+        if (!menu.classList.contains('hidden')) {
+          const st = listEl.scrollTop;
+          _populate(search.value || '');
+          listEl.scrollTop = st;
+        }
+      })
+      .catch(() => { missing.forEach(m => _caps.set(m.mid, {})); })
+      .finally(() => { _capsInflight = false; });
+  }
+  function _fmtContext(n) {
+    if (!n) return '';
+    if (n >= 1000000) return (Math.round(n / 100000) / 10).toString().replace('.', ',').replace(/,0$/, '') + 'M';
+    return Math.round(n / 1000) + 'K';
+  }
+  function _fmtPrice(p) {
+    if (p == null) return '';
+    const d = p >= 1 ? 2 : (p >= 0.1 ? 2 : 3);
+    return '$' + p.toFixed(d).replace(/\.?0+$/, '').replace('.', ',');
+  }
+  /** Línea de capacidades bajo el nombre + texto largo para el tooltip. */
+  function _capsLine(c) {
+    if (!c) return null;
+    const parts = [];
+    const tips = [];
+    const add = (text, cls, tip) => { parts.push({ text, cls }); if (tip) tips.push(tip); };
+    if (c.vision === true) add('ve imágenes', 'cap-yes', 'Ve imágenes: lee tus fotos directamente.');
+    else if (c.vision === false) add('no ve imágenes', 'cap-no', 'No ve imágenes: tus fotos le llegan como texto leído por el modelo de visión.');
+    if (c.tools === true) add('usa herramientas', 'cap-yes', 'Usa herramientas: puede trabajar como agente (buscar, crear archivos…).');
+    else if (c.tools === false) add('sin herramientas', 'cap-no', 'Sin herramientas: solo responde texto, no puede actuar como agente.');
+    if (c.context) add(_fmtContext(c.context) + ' contexto', '', `Contexto: ${c.context.toLocaleString('es')} tokens.`);
+    if (c.local) add('en tu equipo', '', 'Corre en tu equipo o tu red: no se paga por uso.');
+    else if (c.price_in === 0 && c.price_out === 0) add('gratis', 'cap-yes', 'Gratis en OpenRouter (suele tener límites de uso).');
+    else if (c.price_in != null && c.price_out != null) {
+      add(`${_fmtPrice(c.price_in)} / ${_fmtPrice(c.price_out)} por 1M`, '',
+        `Precio aproximado: US${_fmtPrice(c.price_in)} por millón de tokens de entrada y US${_fmtPrice(c.price_out)} de salida.`);
+    }
+    if (!parts.length) return null;
+    const el = document.createElement('span');
+    el.className = 'mp-model-caps';
+    parts.forEach((p, i) => {
+      if (i) el.appendChild(document.createTextNode(' · '));
+      const s = document.createElement('span');
+      if (p.cls) s.className = p.cls;
+      s.textContent = p.text;
+      el.appendChild(s);
+    });
+    return { el, tip: tips.join('\n') };
+  }
+
   const _collapsedProviders = new Set(_loadList('odysseus-model-collapsed'));
   let _justExpandedProvider = null;
 
@@ -272,6 +341,7 @@ function _initModelPickerDropdown() {
     }
 
     if (!hasAnyModel) return; // collapsed empty list — nothing to render
+    _ensureCaps(all);
 
     // Unique lookup so Recent/Favorites (stored as bare model IDs) can be
     // resolved back to full model objects; drops anything no longer offered.
@@ -311,7 +381,16 @@ function _initModelPickerDropdown() {
       const nameSpan = document.createElement('span');
       nameSpan.className = 'mp-model-name';
       nameSpan.textContent = m.display;
-      row.appendChild(nameSpan);
+      // RUFFS: nombre + línea de capacidades debajo
+      const mainSpan = document.createElement('span');
+      mainSpan.className = 'mp-model-main';
+      mainSpan.appendChild(nameSpan);
+      const _cl = _capsLine(_caps.get(m.mid));
+      if (_cl) {
+        mainSpan.appendChild(_cl.el);
+        if (!m.stale) row.title = m.mid + '\n' + _cl.tip;
+      }
+      row.appendChild(mainSpan);
       if (m.stale) {
         const badge = document.createElement('span');
         badge.className = 'model-switch-stale-badge';

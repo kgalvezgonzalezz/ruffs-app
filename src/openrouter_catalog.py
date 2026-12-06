@@ -44,6 +44,7 @@ def _index(payload: dict) -> Dict[str, dict]:
             continue
         top = m.get("top_provider") or {}
         pricing = m.get("pricing") or {}
+        arch = m.get("architecture") or {}
         out[mid] = {
             "id": mid,
             "name": m.get("name") or mid,
@@ -53,6 +54,8 @@ def _index(payload: dict) -> Dict[str, dict]:
             "completion_price": _to_float(pricing.get("completion")),
             "cache_read_price": _to_float(pricing.get("input_cache_read")),
             "supported_parameters": list(m.get("supported_parameters") or []),
+            # RUFFS: qué acepta (["text", "image", "file"…]); vacío = no se sabe
+            "input_modalities": [str(x).lower() for x in (arch.get("input_modalities") or [])],
         }
     return out
 

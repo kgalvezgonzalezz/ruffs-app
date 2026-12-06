@@ -853,6 +853,23 @@ def _visible_models(cached_models, hidden_models, pinned_models=None):
 def setup_model_routes(model_discovery):
     router = APIRouter(prefix="/api")
 
+    # ---- RUFFS: capacidades de cada modelo (etiquetas del selector) ----
+    @router.post("/models/capabilities")
+    async def models_capabilities(request: Request):
+        """{"models": [{"id", "url"}, …]} → {"capabilities": {id: {vision,
+        tools, context, price_in, price_out, local}}}. Ver src/model_capabilities.py."""
+        import asyncio
+        from src.model_capabilities import capabilities_for
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        models = body.get("models") if isinstance(body, dict) else None
+        if not isinstance(models, list):
+            raise HTTPException(400, "Falta 'models'")
+        caps = await asyncio.to_thread(capabilities_for, models)
+        return {"capabilities": caps}
+
     # ---- Model list cache ----
     import time as _time
     # Per-user cache: { owner_key: {"data": ..., "time": ...} }. owner_key is
