@@ -1195,6 +1195,10 @@ async def execute_tool_block(
               else office_files.tool_create_word_document)
         result = await asyncio.to_thread(fn, content, owner)
         desc = f"{tool}: {result.get('file_name') or 'error'}"
+    elif tool == "create_poster":
+        from src import poster
+        result = await asyncio.to_thread(poster.tool_create_poster, content, owner, session_id)
+        desc = f"create_poster: {result.get('file_name') or 'error'}"
     elif tool in ("edit_spreadsheet", "edit_word_document"):
         from src import office_edit
         fn = (office_edit.tool_edit_spreadsheet if tool == "edit_spreadsheet"

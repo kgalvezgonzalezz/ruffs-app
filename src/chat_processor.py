@@ -198,6 +198,16 @@ class ChatProcessor:
             "role": "system",
             "content": UNTRUSTED_CONTEXT_POLICY,
         })
+        # RUFFS: en modo agente, las carpetas reales de la persona (el Escritorio
+        # puede estar dentro de OneDrive): así no adivina rutas ni guarda donde no se ve.
+        if agent_mode:
+            try:
+                from src.user_folders import prompt_line as _folders_line
+                _fl = _folders_line()
+                if _fl:
+                    preface.append({"role": "system", "content": _fl})
+            except Exception:
+                logger.debug("user folders skipped", exc_info=True)
 
         # Memory: pinned (always included) + extended (RAG-retrieved when relevant)
         self._last_used_memories = []  # track what was injected

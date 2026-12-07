@@ -80,9 +80,10 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "edit_document": "Preferred tool for editing an existing document — targeted find-and-replace. Use for any small change: add a function, fix a bug, tweak a section, rename things.",
     "update_document": "Replace the entire active document content. ONLY for full rewrites (>50% changed). Do not use for small edits — use edit_document instead.",
     "suggest_document": "Suggest changes to the active document with explanations. For code review, proofreading, feedback requests.",
-    "generate_image": "Generate an AI image from a text prompt (dibuja, crea una imagen, ilustración, logo, foto). Uses the user's own API key (OpenRouter or OpenAI). Optional model, size/aspect ratio and quality.",
+    "generate_image": "Generate an AI image from a text prompt (dibuja, crea una imagen, ilustración, logo, foto). Uses the user's own API key (OpenRouter or OpenAI). Optional model, size/aspect ratio and quality. Not for posters or anything with exact words (use create_poster).",
     "look_at_image": "Ask the vision model a specific question about an image in the chat (attached photo, screenshot, scanned table, receipt, generated image) when you can't see images or need a detail: read a number, small text, a row, a color. «¿qué dice la foto?», «lee la tabla de la imagen». Never search the disk for attached images.",
     "create_spreadsheet": "Create a downloadable Excel spreadsheet (.xlsx) from a table with typed columns (text, integer, number, currency, percent, date) and optional totals: «hazme un Excel», «planilla», «hoja de cálculo», «pásalo a Excel», tables from photos, budgets, lists, reports. Shows a download button in the chat.",
+    "create_poster": "Design a printable poster, flyer, sign, notice, announcement, invitation, birthday list, schedule, menu, price list or certificate with EXACT text (letter or A4, PNG + print-ready PDF) in one step: «hazme un cartel / afiche / letrero / aviso para imprimir», «una lámina con estos nombres y fechas». Use it instead of generate_image whenever the words must be exact.",
     "edit_spreadsheet": "Open and change an existing Excel file (one RUFFS created or the user attached): write cells, add rows or a column with a formula, delete, format money/dates, sort, add sheets, and add CHARTS (bars, columns, lines, pie). «agrégale una columna», «ordénalo», «hazle un gráfico», «corrige la celda B5». With no operations it shows the file's content.",
     "edit_word_document": "Open and change an existing Word document (one RUFFS created or the user attached) keeping its formatting: replace text, add paragraphs or sections after a heading, delete, rewrite. «corrige la ortografía», «agrega una conclusión», «cambia el nombre en la carta». With no operations it shows the text.",
     "create_word_document": "Create a downloadable Word document (.docx) from Markdown: letters, reports, CVs, minutes, contracts, «en Word», «hazme un Word», «documento de Word». Shows a download button in the chat.",
@@ -399,6 +400,12 @@ class ToolIndex:
                    "logo", "image", "picture", "draw", "illustration", "edita", "modifica", "agrégale", "agregale",
                    "cámbiale", "cambiale", "quítale", "quitale", "fondo"}):
             {"generate_image", "edit_image", "look_at_image"},
+        # RUFFS: carteles con texto exacto (generate_image inventa el texto)
+        frozenset({"cartel", "carteles", "afiche", "afiches", "póster", "poster", "flyer", "volante", "letrero",
+                   "aviso", "imprimir", "impresión", "impresion", "tamaño carta", "a4", "invitación", "invitacion",
+                   "diploma", "certificado", "menú", "menu", "cumpleaños", "cumpleanos", "agenda", "horario",
+                   "lámina", "lamina", "anuncio", "señalética", "senaletica"}):
+            {"create_poster"},
         # RUFFS: planillas de Excel y documentos de Word descargables
         frozenset({"excel", "planilla", "planillas", "xlsx", "hoja de cálculo", "hoja de calculo",
                    "spreadsheet", "spreadsheets", "csv", "tabla", "tablas", "table"}):

@@ -283,7 +283,7 @@ Suggest changes with explanations (for review/feedback requests).""",
 <size>
 <quality>
 ```
-Generate an image. Line 1 = description, line 2 = model name, line 3 = WxH (e.g. 1024x1024), line 4 = quality.""",
+Generate an image. Line 1 = description, line 2 = model name, line 3 = WxH (e.g. 1024x1024), line 4 = quality. One image unless asked for more; image models invent text, so for posters or anything with exact words use create_poster.""",
 
     "edit_image": """\
 ```edit_image
@@ -307,6 +307,11 @@ Create a downloadable Excel (.xlsx). Column types: text, integer, number, curren
 {"filename": "informe", "title": "Informe", "content": "# Título\\n\\nTexto en **Markdown**, listas y | tablas |"}
 ```
 Create a downloadable Word (.docx) from Markdown.""",
+
+    "create_poster": """```create_poster
+{"eyebrow": "Empresa", "title": "Próximos Cumpleaños 2027", "items": [{"title": "Dayanna", "value": "4 de Enero", "highlight": true}, {"title": "Kevin", "value": "23 de Abril"}], "footer": "RRHH · 2027", "style": "editorial", "size": "letter"}
+```
+Printable poster/flyer/sign with EXACT text (PNG + PDF) in one call. Use it instead of generate_image whenever the words must be exact; don't re-check it with look_at_image.""",
 
     "edit_spreadsheet": """```edit_spreadsheet
 {"file": "last", "operations": [{"op": "add_column", "header": "Total", "formula": "=B{r}*C{r}", "type": "currency"}, {"op": "add_chart", "chart": "column", "title": "Ventas", "categories": "A2:A32", "values": ["B2:B32"]}]}
@@ -1792,6 +1797,9 @@ async def stream_agent_loop(
     _tool_guard = TurnToolGuard()  # RUFFS: frena consultas repetidas y fallos repetidos
     from src.progress_guard import ProgressGuard, STOP_MESSAGE as _PROGRESS_STOP
     _progress = ProgressGuard()  # RUFFS: rondas sin avance aunque cada llamada sea distinta
+    # RUFFS: tope de imágenes con IA por mensaje (generate_image / edit_image)
+    from src.image_budget import IMAGE_TOOLS as _IMAGE_TOOLS, blocked_message as _img_blocked_msg, limit_for as _img_limit_for
+    _img_budget = {"used": 0, "limit": _img_limit_for(_last_user)}
     _ruffs_cost_capped = False  # RUFFS: pausado por el tope de gasto del mensaje
     from src.ruffs_config import AGENT_MAX_COST_USD as _RUFFS_MAX_COST
     total_tool_calls = 0  # for budget enforcement
@@ -2416,6 +2424,14 @@ async def stream_agent_loop(
                     if _blocked is not None:
                         logger.info(f"[agent] llamada repetida sin efecto bloqueada: {block.tool_type}")
                         return _blocked
+                    # RUFFS: tope de imágenes con IA por mensaje (src/image_budget.py)
+                    if block.tool_type in _IMAGE_TOOLS:
+                        if _img_budget["limit"] and _img_budget["used"] >= _img_budget["limit"]:
+                            logger.info(f"[agent] tope de imágenes por mensaje ({_img_budget['limit']}) — {block.tool_type} no se ejecuta")
+                            return (f"{block.tool_type}: tope de imágenes", {
+                                "error": _img_blocked_msg(block.tool_type, _img_budget["used"], _img_budget["limit"]),
+                                "exit_code": 1})
+                        _img_budget["used"] += 1
                     _res = await execute_tool_block(
                         block,
                         session_id=session_id,

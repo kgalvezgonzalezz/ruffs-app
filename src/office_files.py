@@ -28,6 +28,7 @@ _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 KINDS = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pdf": "application/pdf",          # carteles (src/poster.py)
 }
 
 
@@ -44,7 +45,7 @@ def _owner_dir(owner: Optional[str]) -> str:
 def safe_filename(name: str, ext: str) -> str:
     """Nombre seguro para guardar/descargar, con la extensión correcta."""
     base = os.path.basename(str(name or "").strip()) or "archivo"
-    base = re.sub(r"\.(xlsx|xls|csv|docx|doc)$", "", base, flags=re.I)
+    base = re.sub(r"\.(xlsx|xls|csv|docx|doc|pdf|png)$", "", base, flags=re.I)
     base = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", base).strip(" .") or "archivo"
     return base[:80] + "." + ext
 

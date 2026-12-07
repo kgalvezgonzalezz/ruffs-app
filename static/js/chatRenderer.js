@@ -1076,8 +1076,9 @@ document.addEventListener('click', function(e) {
 export function buildFileCard(ev) {
   const url = String(ev && ev.file_url || '');
   if (!/^\/api\/generated-file\/[0-9a-f]{32}$/.test(url)) return null;
-  const kind = ev.file_kind === 'docx' ? 'docx' : 'xlsx';
-  const name = String(ev.file_name || (kind === 'docx' ? 'documento.docx' : 'planilla.xlsx'));
+  const kind = ev.file_kind === 'docx' ? 'docx' : (ev.file_kind === 'pdf' ? 'pdf' : 'xlsx');
+  const KIND_INFO = { docx: ['W', 'Documento de Word', 'documento.docx'], xlsx: ['X', 'Planilla de Excel', 'planilla.xlsx'], pdf: ['PDF', 'PDF para imprimir', 'cartel.pdf'] };
+  const name = String(ev.file_name || KIND_INFO[kind][2]);
   const wrap = document.createElement('div');
   wrap.className = 'msg msg-ai generated-file-wrap';
   const card = document.createElement('div');
@@ -1086,7 +1087,7 @@ export function buildFileCard(ev) {
   head.className = 'generated-file-head';
   const icon = document.createElement('span');
   icon.className = 'generated-file-icon';
-  icon.textContent = kind === 'docx' ? 'W' : 'X';
+  icon.textContent = KIND_INFO[kind][0];
   icon.setAttribute('aria-hidden', 'true');
   const info = document.createElement('div');
   info.className = 'generated-file-info';
@@ -1099,7 +1100,7 @@ export function buildFileCard(ev) {
   const sizeLabel = size ? (size < 1048576 ? Math.max(1, Math.round(size / 1024)) + ' KB' : (size / 1048576).toFixed(1) + ' MB') : '';
   const prev = ev.file_preview && typeof ev.file_preview === 'object' ? ev.file_preview : null;
   const rowsLabel = prev && prev.total_rows != null ? prev.total_rows + (prev.total_rows === 1 ? ' fila' : ' filas') : '';
-  meta.textContent = [kind === 'docx' ? 'Documento de Word' : 'Planilla de Excel', rowsLabel, sizeLabel].filter(Boolean).join(' · ');
+  meta.textContent = [KIND_INFO[kind][1], rowsLabel, sizeLabel].filter(Boolean).join(' · ');
   info.append(title, meta);
   const dl = document.createElement('a');
   dl.className = 'generated-file-download';
@@ -1111,8 +1112,9 @@ export function buildFileCard(ev) {
   open.type = 'button';
   open.className = 'generated-file-download generated-file-open';
   open.textContent = 'Abrir';
-  open.title = kind === 'docx' ? 'Abrir en el editor de Word de RUFFS' : 'Abrir en la hoja de cálculo de RUFFS';
+  open.title = kind === 'pdf' ? 'Ver el PDF' : (kind === 'docx' ? 'Abrir en el editor de Word de RUFFS' : 'Abrir en la hoja de cálculo de RUFFS');
   open.addEventListener('click', () => {
+    if (kind === 'pdf') { window.open(url + '?inline=1', '_blank', 'noopener'); return; }
     import('./office/office.js').then(m => m.openOffice({ id: url.split('/').pop(), name, kind }))
       .catch(e => console.warn('editor de Office:', e));
   });

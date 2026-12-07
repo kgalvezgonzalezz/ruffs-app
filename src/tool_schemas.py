@@ -1139,7 +1139,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "generate_image",
-            "description": "Create a new image from a description with the user's own API key (OpenRouter or OpenAI). The image appears in the chat. Write the prompt in detail (subject, style, composition, light, text to include). Each image costs money on the user's key (about US$0.04), so make one at a time unless asked for more.",
+            "description": "Create a new image (illustration, photo, logo idea, artwork) from a description with the user's own API key (OpenRouter or OpenAI). The image appears in the chat. Write the prompt in detail (subject, style, composition, light). Each image costs money on the user's key, so make ONE unless asked for more, and don't regenerate to 'fix' it without asking. Image models MISSPELL and INVENT text: for posters, flyers, signs, lists, schedules, invitations, certificates or anything where specific words/names/dates must be exact, use create_poster instead (exact text, no cost).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1236,6 +1236,37 @@ FUNCTION_TOOL_SCHEMAS = [
                     "content": {"type": "string", "description": "The full document in Markdown"},
                 },
                 "required": ["filename", "content"]
+            }
+        }
+    },
+    # RUFFS: carteles e impresos con texto exacto (src/poster.py)
+    {
+        "type": "function",
+        "function": {
+            "name": "create_poster",
+            "description": "Create a printable poster/flyer/sign/notice/invitation/list (letter or A4, 300 dpi PNG + print-ready PDF) whose TEXT IS EXACT, in ONE call. ALWAYS use this instead of generate_image when the image must contain specific words, names, dates, prices or schedules: image models misspell and invent text. The result is shown in the chat; don't verify it with look_at_image and don't call generate_image afterwards.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Main title, exactly as the user wrote it"},
+                    "eyebrow": {"type": "string", "description": "Small line above the title (company, area, event)"},
+                    "subtitle": {"type": "string", "description": "Line under the title (date range, place…)"},
+                    "items": {"type": "array", "description": "Rows in order. Mark the one the user wants bigger or most important with highlight:true",
+                              "items": {"type": "object", "properties": {
+                                  "title": {"type": "string", "description": "Left text (name, activity, product)"},
+                                  "value": {"type": "string", "description": "Right text (date, time, price)"},
+                                  "detail": {"type": "string", "description": "Optional small second line"},
+                                  "highlight": {"type": "boolean"}}}},
+                    "notes": {"type": "array", "items": {"type": "string"}, "description": "Optional short paragraphs at the end"},
+                    "footer": {"type": "string"}, "footer_right": {"type": "string"},
+                    "style": {"type": "string", "enum": ["editorial", "bold", "minimal"], "description": "editorial = sober/professional (default), bold = eye-catching, minimal = elegant"},
+                    "color": {"type": "string", "description": "Optional main color hex, e.g. #153460"},
+                    "accent": {"type": "string", "description": "Optional accent color hex"},
+                    "size": {"type": "string", "enum": ["letter", "a4"]},
+                    "orientation": {"type": "string", "enum": ["portrait", "landscape"]},
+                    "filename": {"type": "string"},
+                },
+                "required": ["title"]
             }
         }
     },

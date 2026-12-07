@@ -5767,6 +5767,7 @@ body.bg-pattern-sparkles {
       font-weight: 700; color: #fff; background: #1d7044;
     }
     .generated-file-docx .generated-file-icon { background: #2b5797; }
+    .generated-file-pdf .generated-file-icon { background: #c0392b; font-size: 11px; }
     .generated-file-info { flex: 1; min-width: 0; }
     .generated-file-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .generated-file-meta { font-size: 0.8rem; opacity: 0.65; }
