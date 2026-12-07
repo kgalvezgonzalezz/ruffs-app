@@ -90,6 +90,19 @@ $env:UV_HTTP_TIMEOUT = "180"   # conexiones lentas: no cortar la descarga de Pyt
 
 $venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 
+# RUFFS.exe: el mismo Python con el nombre y el logo de RUFFS, para que en el
+# Administrador de tareas salga «RUFFS» y no «python.exe» (src\app_exe.py lo
+# crea o actualiza). Si no se puede, se usa python.exe como siempre.
+function Get-RuffsPython {
+    if ($env:RUFFS_PLAIN_PYTHON -eq "1" -or -not (Test-Path (Join-Path $PSScriptRoot "src\app_exe.py"))) { return $venvPy }
+    $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { & $venvPy -I (Join-Path $PSScriptRoot "src\app_exe.py") 2>$null | Out-Null; $rc = $LASTEXITCODE } catch { $rc = 1 }
+    finally { $ErrorActionPreference = $prev }
+    $exe = Join-Path $PSScriptRoot ".venv\Scripts\RUFFS.exe"
+    if ($rc -eq 0 -and (Test-Path $exe)) { return $exe }
+    return $venvPy
+}
+
 # Si RUFFS ya está en marcha (cerraste la ventana pero sigue encendido, p. ej.
 # para el móvil), -Window solo vuelve a abrir la ventana, sin otro servidor.
 if ($Window -and -not $SetupOnly -and (Test-Path $venvPy)) {
@@ -97,7 +110,7 @@ if ($Window -and -not $SetupOnly -and (Test-Path $venvPy)) {
     try { Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/login" -f $Port) -UseBasicParsing -TimeoutSec 2 | Out-Null; $running = $true } catch {}
     if ($running) {
         $env:PYTHONUTF8 = "1"
-        & $venvPy ruffs_desktop.py --attach --port $Port
+        & (Get-RuffsPython) ruffs_desktop.py --attach --port $Port
         exit 0
     }
 }
@@ -306,9 +319,10 @@ if ($OpenBrowser -and -not $NoBrowser) {
     } -ArgumentList $url | Out-Null
 }
 
+$appPy = Get-RuffsPython
 if ($Window) {
     Write-Host "RUFFS se abrirá en su propia ventana. Cerrarla no lo apaga: cierra esta consola o pulsa Ctrl+C."
-    & $venvPy ruffs_desktop.py --host $BindHost --port $Port
+    & $appPy ruffs_desktop.py --host $BindHost --port $Port
 } else {
-    & $venvPy -m uvicorn app:app --host $BindHost --port $Port
+    & $appPy -m uvicorn app:app --host $BindHost --port $Port
 }
