@@ -1983,6 +1983,9 @@ import createResearchSynapse from './researchSynapse.js';
                   if (spinner && spinner.element) spinner.destroy();
                   const dt = stripToolBlocks(roundText);
                   if (dt.trim()) {
+                    // RUFFS: texto antes de una herramienta = narración del agente
+                    // («Ahora reviso…»). Con el razonamiento oculto se pliega a una línea.
+                    roundHolder.classList.add('agent-narration');
                     var _body3 = roundHolder.querySelector('.body');
                     var _contentEl3 = _ensureStreamLayout(_body3);
                     _contentEl3.style.minHeight = '';  // clear streaming inflate
@@ -2161,14 +2164,15 @@ import createResearchSynapse from './researchSynapse.js';
                   window.dispatchEvent(new CustomEvent('gallery-refresh'));
                 }
                 // --- RUFFS: planilla / Word creados → tarjeta de descarga ---
-                if (json.file_url) {
-                  const card = chatRenderer.buildFileCard(json);
-                  if (card) {
-                    document.getElementById('chat-history').appendChild(card);
-                    uiModule.scrollHistory();
+                // (también los archivos que el agente crea con python, bash o write_file)
+                if (json.file_url || json.extra_files) {
+                  for (const f of chatRenderer.fileEventsOf(json)) {
+                    const card = chatRenderer.buildFileCard(f);
+                    if (card) document.getElementById('chat-history').appendChild(card);
                   }
+                  uiModule.scrollHistory();
                   // …y el editor de Office muestra en vivo lo que el agente crea o cambia
-                  if (json.file_open) {
+                  if (json.file_url && json.file_open) {
                     import('./office/office.js').then(m => m.handleToolFile(json)).catch(() => {});
                   }
                 }
@@ -4803,6 +4807,16 @@ import createResearchSynapse from './researchSynapse.js';
       node.classList.toggle('open');
     });
     window.__odysseus_thread_click_bound = true;
+  }
+  // RUFFS: con el razonamiento oculto, tocar una narración plegada la abre/cierra.
+  if (!window.__ruffs_narration_click_bound) {
+    document.body.addEventListener('click', (e) => {
+      if (!document.body.classList.contains('hide-thinking')) return;
+      const body = e.target.closest('.agent-narration > .body');
+      if (!body || e.target.closest('a, button, summary, pre')) return;
+      body.parentElement.classList.toggle('narration-open');
+    });
+    window.__ruffs_narration_click_bound = true;
   }
 
   export default chatModule;

@@ -572,10 +572,14 @@ def build_user_content(
             else:
                 content.insert(0, {"type": "text", "text": extracted_text.lstrip()})
         else:
+            # RUFFS: con nombre y tipo (antes solo «[Attached non-text file]» y el
+            # agente no sabía ni qué era); en modo agente su ruta va en la lista de adjuntos.
+            _note = (f"[Attached file: {os.path.basename(str(display_name))} ({mime}) — not readable as text here; "
+                     "in agent mode use its path from the attachments list.]")
             if content and content[0]["type"] == "text":
-                content[0]["text"] += "\n\n[Attached non-text file]"
+                content[0]["text"] += "\n\n" + _note
             else:
-                content.insert(0, {"type": "text", "text": "[Attached non-text file]"})
+                content.insert(0, {"type": "text", "text": _note})
 
     has_media = any(item.get("type") in ["image_url", "audio"] for item in content if isinstance(item, dict))
     if not has_media and content:

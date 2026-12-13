@@ -1073,21 +1073,85 @@ document.addEventListener('click', function(e) {
  * create_word_document): nombre, tamaño, botón de descarga y, en planillas,
  * las primeras filas. Solo acepta enlaces /api/generated-file/<id>.
  */
+// RUFFS: tipo de archivo → [icono, etiqueta, clase de color, cómo se abre].
+// open: 'office' (editor de Word/Excel de RUFFS), 'view' (pestaña nueva) o null.
+const _FILE_KINDS = [
+  [/^(xlsx)$/, 'X', 'Planilla de Excel', 'xlsx', 'office'],
+  [/^(xls|ods|csv|tsv)$/, 'X', 'Planilla', 'xlsx', 'view'],
+  [/^(docx)$/, 'W', 'Documento de Word', 'docx', 'office'],
+  [/^(doc|odt|rtf)$/, 'W', 'Documento', 'docx', null],
+  [/^pdf$/, 'PDF', 'PDF', 'pdf', 'view'],
+  [/^(pptx|ppt|odp|key)$/, 'P', 'Presentación', 'pptx', null],
+  [/^(png|jpe?g|gif|webp|bmp|svg|heic)$/, 'IMG', 'Imagen', 'img', 'view'],
+  [/^(mp3|wav|ogg|m4a|flac|aac|opus)$/, '♪', 'Audio', 'media', 'view'],
+  [/^(mp4|webm|mov|mkv|avi)$/, '▶', 'Video', 'media', 'view'],
+  [/^(zip|rar|7z|tar|gz|tgz)$/, 'ZIP', 'Archivo comprimido', 'zip', null],
+  [/^(txt|md|log)$/, 'TXT', 'Texto', 'text', 'view'],
+  [/^(html?|htm)$/, 'WEB', 'Página web', 'text', null],
+  [/^(json|xml|ya?ml|py|js|ts|css|sql|sh|ps1|bat|ipynb|java|c|cpp|cs|go|rs|php|rb|kt|swift)$/, '</>', 'Código', 'text', 'view'],
+];
+
+function _fileKindInfo(ev, name) {
+  const ext = String(ev.file_kind || (String(name).match(/\.([a-z0-9]{1,6})$/i) || [, ''])[1] || '').toLowerCase();
+  for (const [re, icon, label, cls, open] of _FILE_KINDS) {
+    if (re.test(ext)) return { ext, icon, label, cls, open };
+  }
+  return { ext, icon: (ext || 'ARCH').slice(0, 4).toUpperCase(), label: 'Archivo', cls: 'other', open: null };
+}
+
+/**
+ * RUFFS: botones «Abrir» y «Descargar» de todo lo que crea RUFFS (archivos e
+ * imágenes). «Descargar» es un <a download> del mismo servidor: en el
+ * navegador baja el archivo y en la app de Android lo guarda en Descargas.
+ */
+export function buildDownloadActions(url, name, onOpen, openTitle) {
+  const actions = document.createElement('div');
+  actions.className = 'generated-file-actions';
+  if (onOpen) {
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'generated-file-btn generated-file-open';
+    open.textContent = 'Abrir';
+    if (openTitle) open.title = openTitle;
+    open.addEventListener('click', (e) => { e.stopPropagation(); onOpen(); });
+    actions.appendChild(open);
+  }
+  const dl = document.createElement('a');
+  dl.className = 'generated-file-btn generated-file-download';
+  dl.href = url;
+  dl.setAttribute('download', name);
+  dl.textContent = 'Descargar';
+  dl.addEventListener('click', (e) => e.stopPropagation());
+  actions.appendChild(dl);
+  return actions;
+}
+
+/** El archivo principal de un evento de herramienta y los demás (extra_files). */
+export function fileEventsOf(ev) {
+  const out = [];
+  if (ev && ev.file_url) out.push(ev);
+  if (ev && Array.isArray(ev.extra_files)) {
+    for (const f of ev.extra_files) if (f && f.file_url) out.push(f);
+  }
+  return out;
+}
+
 export function buildFileCard(ev) {
   const url = String(ev && ev.file_url || '');
   if (!/^\/api\/generated-file\/[0-9a-f]{32}$/.test(url)) return null;
-  const kind = ev.file_kind === 'docx' ? 'docx' : (ev.file_kind === 'pdf' ? 'pdf' : 'xlsx');
-  const KIND_INFO = { docx: ['W', 'Documento de Word', 'documento.docx'], xlsx: ['X', 'Planilla de Excel', 'planilla.xlsx'], pdf: ['PDF', 'PDF para imprimir', 'cartel.pdf'] };
-  const name = String(ev.file_name || KIND_INFO[kind][2]);
+  const name = String(ev.file_name || ('archivo.' + (ev.file_kind || 'bin')));
+  const info0 = _fileKindInfo(ev, name);
+  const kind = info0.ext;
   const wrap = document.createElement('div');
   wrap.className = 'msg msg-ai generated-file-wrap';
   const card = document.createElement('div');
-  card.className = 'generated-file-card generated-file-' + kind;
+  card.className = 'generated-file-card generated-file-' + info0.cls;
   const head = document.createElement('div');
   head.className = 'generated-file-head';
   const icon = document.createElement('span');
   icon.className = 'generated-file-icon';
-  icon.textContent = KIND_INFO[kind][0];
+  icon.textContent = info0.icon;
+  if (info0.icon.length > 2) icon.classList.add('generated-file-icon-small');
   icon.setAttribute('aria-hidden', 'true');
   const info = document.createElement('div');
   info.className = 'generated-file-info';
@@ -1100,26 +1164,22 @@ export function buildFileCard(ev) {
   const sizeLabel = size ? (size < 1048576 ? Math.max(1, Math.round(size / 1024)) + ' KB' : (size / 1048576).toFixed(1) + ' MB') : '';
   const prev = ev.file_preview && typeof ev.file_preview === 'object' ? ev.file_preview : null;
   const rowsLabel = prev && prev.total_rows != null ? prev.total_rows + (prev.total_rows === 1 ? ' fila' : ' filas') : '';
-  meta.textContent = [KIND_INFO[kind][1], rowsLabel, sizeLabel].filter(Boolean).join(' · ');
+  meta.textContent = [info0.label, rowsLabel, sizeLabel].filter(Boolean).join(' · ');
   info.append(title, meta);
-  const dl = document.createElement('a');
-  dl.className = 'generated-file-download';
-  dl.href = url;
-  dl.setAttribute('download', name);
-  dl.textContent = 'Descargar';
-  // RUFFS: abrir en el editor de Office (se descarga solo al usarlo)
-  const open = document.createElement('button');
-  open.type = 'button';
-  open.className = 'generated-file-download generated-file-open';
-  open.textContent = 'Abrir';
-  open.title = kind === 'pdf' ? 'Ver el PDF' : (kind === 'docx' ? 'Abrir en el editor de Word de RUFFS' : 'Abrir en la hoja de cálculo de RUFFS');
-  open.addEventListener('click', () => {
-    if (kind === 'pdf') { window.open(url + '?inline=1', '_blank', 'noopener'); return; }
-    import('./office/office.js').then(m => m.openOffice({ id: url.split('/').pop(), name, kind }))
+  // Abrir: Word/Excel en el editor de RUFFS; PDF, imágenes, audio, texto… en una pestaña.
+  let onOpen = null;
+  let openTitle = '';
+  if (info0.open === 'office') {
+    openTitle = kind === 'docx' ? 'Abrir en el editor de Word de RUFFS' : 'Abrir en la hoja de cálculo de RUFFS';
+    onOpen = () => import('./office/office.js').then(m => m.openOffice({ id: url.split('/').pop(), name, kind }))
       .catch(e => console.warn('editor de Office:', e));
-  });
-  head.append(icon, info, open, dl);
+  } else if (info0.open === 'view') {
+    openTitle = 'Ver ' + name;
+    onOpen = () => window.open(url + '?inline=1', '_blank', 'noopener');
+  }
+  head.append(icon, info);
   card.appendChild(head);
+  card.appendChild(buildDownloadActions(url, name, onOpen, openTitle));
   if (prev && Array.isArray(prev.columns) && Array.isArray(prev.rows) && prev.rows.length) {
     const scroller = document.createElement('div');
     scroller.className = 'generated-file-preview';
@@ -1189,6 +1249,15 @@ export function buildImageBubble(imageUrl, prompt, model, size, quality, imageId
     caption.className = 'generated-image-caption';
     caption.textContent = prompt;
     body.appendChild(caption);
+  }
+  // RUFFS: los mismos botones Abrir / Descargar que los archivos (en la app de
+  // Android, Descargar la guarda en el teléfono).
+  if (/^(https?:\/\/[^/]+)?\/api\/generated-image\//.test(safeImageUrl)) {
+    const ext = (safeImageUrl.split('?')[0].match(/\.(png|jpe?g|webp|gif)$/i) || [, 'png'])[1].toLowerCase();
+    const base = (prompt || 'imagen').normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/[^a-zA-Z0-9 _-]/g, '').trim().slice(0, 40).replace(/\s+/g, '_') || 'imagen';
+    body.appendChild(buildDownloadActions(safeImageUrl, base + '.' + ext,
+      () => window.open(safeImageUrl, '_blank', 'noopener,noreferrer'), 'Ver la imagen completa'));
   }
 
   wrap.appendChild(body);
@@ -2025,6 +2094,9 @@ export function addMessage(role, content, modelName, metadata) {
         if (txt) {
           const wrap = document.createElement('div');
           wrap.className = 'msg msg-ai' + (r > 0 ? ' msg-continuation' : '');
+          // RUFFS: texto seguido de herramientas = narración del agente (se pliega
+          // a una línea cuando el razonamiento está oculto).
+          if ((toolsByRound[roundNum] || []).length) wrap.classList.add('agent-narration');
           const roleEl = document.createElement('div');
           roleEl.className = 'role';
           const contModel = modelName || metadata?.model;
@@ -2125,8 +2197,8 @@ export function addMessage(role, content, modelName, metadata) {
             if (ev.image_url) {
               box.appendChild(buildImageBubble(ev.image_url, ev.image_prompt, ev.image_model, ev.image_size, ev.image_quality, ev.image_id));
             }
-            if (ev.file_url) {
-              const card = buildFileCard(ev);
+            for (const f of fileEventsOf(ev)) {
+              const card = buildFileCard(f);
               if (card) box.appendChild(card);
             }
           }

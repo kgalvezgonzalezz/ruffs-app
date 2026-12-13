@@ -646,6 +646,36 @@ body.bg-pattern-aurora {
   .skin-prisma .send-btn { flex: none; min-width: 36px; width: 36px; height: 36px !important; }
 }
 
+/* RUFFS: en el móvil el selector de modelos va en la esquina superior derecha
+   de la caja (prismaChrome.js lo pone ahí). En la fila de abajo lo pisaba el
+   chip de la persona activa. Se oculta solo al escribir (app.js) y la caja deja
+   sitio al texto mientras se ve. */
+.skin-prisma .chat-input-top > .model-picker-wrap { top: -4px; right: -4px; }
+.skin-prisma .chat-input-top .model-picker-btn {
+  height: 26px; padding: 0 9px; gap: 5px; max-width: 100%;
+  font-family: 'Fira Code', Consolas, monospace; font-size: 11.5px;
+  border: 1px solid var(--line, var(--border)); border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--muted);
+}
+.skin-prisma .chat-input-top .model-picker-btn:hover { color: var(--fg); background: var(--glass-hover); }
+.skin-prisma .chat-input-top .model-picker-btn #model-picker-label {
+  display: inline-block; max-width: min(46vw, 190px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.skin-prisma .chat-input-top:has(> .model-picker-wrap:not(.model-picker-autohide)) > #message { padding-right: min(50vw, 210px); }
+.skin-prisma .chat-input-top > .model-picker-wrap .model-picker-menu {
+  top: auto; bottom: calc(100% + 10px); right: 0; left: auto;
+  width: min(360px, calc(100vw - 28px)); max-width: none; transform-origin: bottom right;
+  background: color-mix(in srgb, var(--bg, #0b0d1a) 94%, transparent);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+}
+.skin-prisma .chat-input-top > .model-picker-wrap .model-picker-list { max-height: min(340px, 52dvh); }
+.skin-prisma .chat-input-top > .model-picker-wrap .model-switch-item { padding-top: 10px; padding-bottom: 10px; }
+/* Chip de la persona / prompt activo: el nombre cabe sin pisar nada */
+.skin-prisma .chat-input-left .input-icon-btn.tool-indicator {
+  width: auto; min-width: 0; max-width: 200px; padding: 0 10px; flex: 0 1 auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
 /* El nombre del modelo cede su sitio antes que Agente/Chat: en un móvil en
    vertical el nombre largo (p. ej. "deepseek-v4.1-flash-1000k") dejaba fuera
    el botón Agente/Chat. Va por ancho de la barra (container query "chatbar"

@@ -1412,7 +1412,7 @@ _VERIFIER_MAX_ROUNDS = 2  # cap re-verify cycles per turn — never loop forever
 # RUFFS: lo que devuelven create_spreadsheet / create_word_document para que el
 # chat muestre la tarjeta del archivo (en vivo y al recargar el historial).
 _FILE_RESULT_KEYS = ("file_url", "file_name", "file_kind", "file_size", "file_preview",
-                     "file_changed", "file_open")
+                     "file_changed", "file_open", "extra_files")
 
 
 def _build_actions_snapshot(tool_events: list, limit: int = 8000) -> str:

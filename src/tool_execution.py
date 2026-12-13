@@ -1175,6 +1175,9 @@ async def execute_tool_block(
     # Route MCP-extracted tools through the MCP manager. Forward
     # the progress callback so long-running subprocess tools
     # (bash, python) can stream `tool_progress` events to the UI.
+    # RUFFS: hora de inicio, para encontrar los archivos que cree esta herramienta.
+    import time as _time
+    _artifact_t0 = _time.time()
     # RUFFS: imágenes dentro de RUFFS (sabe quién lo pide y en qué chat).
     if tool in ("generate_image", "edit_image"):
         from src.ai_interaction import do_generate_image, do_edit_image
@@ -1355,6 +1358,17 @@ async def execute_tool_block(
         desc = f"unknown: {tool}"
         result = {"error": f"Unknown tool type: {tool}", "exit_code": 1}
 
+    # RUFFS: lo que el agente cree con write_file / python / bash también
+    # aparece en el chat con «Abrir» y «Descargar» (y se baja en Android).
+    if tool in ("write_file", "python", "bash") and isinstance(result, dict):
+        try:
+            from src import artifacts
+            files = await asyncio.to_thread(artifacts.collect, tool, content, result, _artifact_t0, owner)
+            if files:
+                result = artifacts.attach(result, files)
+        except Exception as e:  # nunca rompe la herramienta
+            logger.debug("artifacts: %s", e)
+
     logger.info(f"Tool executed: {desc} -> exit_code={result.get('exit_code', 'n/a')}")
     return desc, result
 
@@ -1369,6 +1383,7 @@ _FORMATTER_HANDLED_KEYS = {
     "response", "results", "session_id", "name", "model", "session_name",
     "success", "path", "action", "title", "doc_id", "version", "applied",
     "error", "output",
+    "extra_files",   # RUFFS: tarjetas de descarga (el texto ya las nombra)
 }
 
 

@@ -249,10 +249,28 @@ function apply() {
       _undo.push(() => { if (globe.parentNode === webBtn) webBtn.replaceChild(svg, globe); });
     }
   }
-  // Model picker moves from the textarea corner into the toolbar.
+  // Model picker moves from the textarea corner into the toolbar — on wide
+  // screens. RUFFS: on a phone it stays in the top-right corner of the chat
+  // box: in the toolbar it got squeezed (an active persona chip overlapped it).
   const picker = $('model-picker-wrap');
   const modeToggle = right && right.querySelector('.mode-toggle');
-  if (picker && right) _move(picker, right, modeToggle || right.firstChild);
+  if (picker && right) {
+    const top = document.querySelector('.chat-input-top');
+    _move(picker, right, modeToggle || right.firstChild);
+    const narrow = window.matchMedia('(max-width: 768px)');
+    const place = () => {
+      if (!_applied) return;
+      if (narrow.matches && top) {
+        if (picker.parentElement !== top) top.appendChild(picker);
+      } else if (picker.parentElement !== right) {
+        right.insertBefore(picker, right.querySelector('.mode-toggle') || right.firstChild);
+      }
+      document.documentElement.classList.toggle('model-picker-top', !!(narrow.matches && top));
+    };
+    place();
+    _listen(narrow, 'change', place);
+    _undo.push(() => document.documentElement.classList.remove('model-picker-top'));
+  }
 
   // 3) Keep the header stats live.
   _observe($('chat-history'), { childList: true, subtree: true, attributes: true, attributeFilter: ['data-ctx-pct', 'data-cost-usd'] }, _scheduleStats);

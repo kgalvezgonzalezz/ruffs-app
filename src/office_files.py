@@ -30,6 +30,13 @@ KINDS = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "pdf": "application/pdf",          # carteles (src/poster.py)
 }
+# Otros archivos del agente (src/artifacts.py) que se pueden ver en el navegador
+# sin riesgo; el texto y el código se muestran como texto plano.
+INLINE_SAFE = {"png", "jpg", "jpeg", "gif", "webp", "bmp"}
+INLINE_TEXT = {"txt", "md", "log", "csv", "tsv", "json", "xml", "yaml", "yml", "py", "js", "ts",
+               "css", "sql", "sh", "ps1", "bat", "ini", "toml", "java", "c", "cpp", "cs", "go",
+               "rs", "php", "rb", "kt", "swift", "ipynb"}
+INLINE_SAFE |= INLINE_TEXT
 
 
 # ─── Archivos ────────────────────────────────────────────────────────────────

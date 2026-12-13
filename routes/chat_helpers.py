@@ -607,6 +607,17 @@ async def build_chat_context(
     # Capture used memories immediately
     used_memories = getattr(chat_processor, '_last_used_memories', [])
 
+    # RUFFS: en modo agente, los adjuntos del chat con su id y su ruta exacta
+    # (para que no los busque por el disco, sobre todo los que llegan del celular).
+    if agent_mode:
+        try:
+            from src.attachment_context import manifest_message
+            _att_msg = manifest_message(sess, chat_handler.upload_handler, getattr(sess, "owner", None) or user)
+            if _att_msg:
+                preface.append(_att_msg)
+        except Exception as _e:
+            logger.debug("attachment manifest skipped: %s", _e)
+
     # Inject pre-fetched search context (compare mode)
     if search_context:
         preface.append(untrusted_context_message("prefetched search context", search_context))

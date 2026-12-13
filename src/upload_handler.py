@@ -43,6 +43,55 @@ def is_valid_upload_id(upload_id: str) -> bool:
     return UPLOAD_ID_RE.fullmatch(upload_id or "") is not None
 
 
+def sniff_type(head: bytes):
+    """(mime, extensión) por los primeros bytes de un archivo, o None.
+
+    RUFFS: los archivos que llegan desde el celular a veces no traen extensión
+    o la pierden al limpiar el nombre (un nombre solo con emojis o letras no
+    latinas queda vacío). Sin esto una foto se trataba como «archivo no
+    reconocido» y el agente se ponía a buscarla por el disco.
+    """
+    if not head:
+        return None
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png", "png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", "jpg"
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif", "gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp", "webp"
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "audio/wav", "wav"
+    if head.startswith(b"%PDF-"):
+        return "application/pdf", "pdf"
+    if head[4:8] == b"ftyp":
+        brand = head[8:12]
+        if brand in (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1"):
+            return "image/heic", "heic"
+        if brand in (b"M4A ", b"M4B "):
+            return "audio/mp4", "m4a"
+        return "video/mp4", "mp4"
+    if head.startswith(b"OggS"):
+        return "audio/ogg", "ogg"
+    if head.startswith(b"ID3") or head[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"):
+        return "audio/mpeg", "mp3"
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return "audio/webm", "webm"
+    if head.startswith(b"PK\x03\x04"):
+        # Office guarda sus partes con nombres conocidos dentro del zip.
+        if b"word/" in head:
+            return "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"
+        if b"xl/" in head:
+            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"
+        if b"ppt/" in head:
+            return "application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"
+        if b"mimetypeapplication/epub+zip" in head:
+            return "application/epub+zip", "epub"
+        return "application/zip", "zip"
+    return None
+
+
 def _build_upload_id(safe_filename: str) -> str:
     """Build a unique upload id whose extension matches UPLOAD_ID_RE.
 
@@ -156,7 +205,20 @@ class UploadHandler:
             _, ext = os.path.splitext(original_filename.lower())
             if ext:
                 content_type = mimetypes.guess_type(original_filename)[0] or content_type
-        
+
+        # RUFFS: sin libmagic (Windows) y con nombres sin extensión (pasa con
+        # archivos que manda la app del celular), mirar los primeros bytes.
+        if not content_type or content_type == "application/octet-stream":
+            try:
+                file_obj.seek(0)
+                head = file_obj.read(4096)
+                file_obj.seek(0)
+                sniffed = sniff_type(head)
+                if sniffed:
+                    content_type = sniffed[0]
+            except Exception:
+                pass
+
         return content_type
         
     def is_image_file(self, filename: str, content_type: str = None) -> bool:
@@ -534,6 +596,20 @@ class UploadHandler:
         
         # Detect content type
         content_type = self.detect_content_type(file_obj, safe_filename)
+
+        # RUFFS: nombre sin extensión (o que la perdió al limpiarlo): ponerle la
+        # que corresponde a su contenido, para que RUFFS sepa que es una foto,
+        # un PDF, un Excel…
+        if not os.path.splitext(safe_filename)[1]:
+            file_obj.seek(0)
+            _sn = sniff_type(file_obj.read(4096))
+            file_obj.seek(0)
+            _ext = _sn[1] if _sn else (mimetypes.guess_extension(content_type or "") or "").lstrip(".")
+            if _ext and _ext != "bin":
+                _base = safe_filename
+                if _base.lower() in ("unnamed", _ext, "jpeg" if _ext == "jpg" else _ext):
+                    _base = "foto" if (content_type or "").startswith("image/") else "archivo"
+                safe_filename = f"{_base}.{_ext}"
         
         # Check if file type is safe
         if not self.is_safe_file_type(content_type, safe_filename):

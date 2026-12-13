@@ -414,8 +414,9 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
     # ---- GET /api/generated-file/{file_id} ----  (RUFFS)
     @router.get("/api/generated-file/{file_id}")
     async def generated_file(file_id: str, request: Request, inline: bool = False):
-        """Planillas (.xlsx) y documentos de Word (.docx) que creó el agente.
-        Solo su dueño puede descargarlos."""
+        """Archivos que creó el agente (Excel, Word, PDF y, desde src/artifacts,
+        cualquier entregable). Solo su dueño puede descargarlos."""
+        import mimetypes
         import urllib.parse
         from fastapi.responses import FileResponse
         from src import office_files
@@ -424,16 +425,26 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
         if not found:
             raise HTTPException(404, "Archivo no encontrado")
         path, name = found
-        ext = name.rsplit(".", 1)[-1].lower()
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
         fname = urllib.parse.quote(name)
-        return FileResponse(
-            path,
-            media_type=office_files.KINDS.get(ext, "application/octet-stream"),
-            headers={
-                "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{fname}",
-                "Cache-Control": "no-store",
-            },
-        )
+        media = office_files.KINDS.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        # «Abrir» (inline) solo para lo que el navegador muestra sin ejecutar
+        # nada: el HTML o el SVG que haya escrito el agente se descargan, no se
+        # abren dentro de RUFFS (podrían usar la sesión del usuario).
+        safe_inline = (ext in office_files.KINDS or ext in office_files.INLINE_SAFE
+                       or media.split("/")[0] in ("audio", "video"))
+        if ext in office_files.INLINE_TEXT:
+            media = "text/plain; charset=utf-8"
+        show_inline = inline and safe_inline
+        headers = {
+            "Content-Disposition": f"{'inline' if show_inline else 'attachment'}; filename*=UTF-8''{fname}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        }
+        if ext in office_files.INLINE_TEXT:
+            # (no al PDF: Chrome no muestra PDFs con «sandbox»)
+            headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
+        return FileResponse(path, media_type=media, headers=headers)
 
     # ---- GET /api/document/{doc_id}/export-docx ----  (RUFFS)
     @router.get("/api/document/{doc_id}/export-docx")
