@@ -67,6 +67,14 @@ def folders() -> Dict[str, str]:
     for label, name in _FALLBACK.items():
         found.setdefault(label, os.path.join(home, name))
     _cache = {k: v for k, v in found.items() if v and os.path.isdir(v)}
+    # RUFFS: Google Drive para escritorio («Mi unidad» sincronizada en el equipo).
+    try:
+        from src.google_drive import desktop_folder
+        gd = desktop_folder()
+        if gd:
+            _cache["Google Drive"] = gd
+    except Exception:
+        pass
     return dict(_cache)
 
 

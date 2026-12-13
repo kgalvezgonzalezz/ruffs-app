@@ -1,5 +1,5 @@
-"""RUFFS: «Conectar con Google» — Gmail + Google Calendar con una sola
-autorización OAuth (ver src/google_oauth.py)."""
+"""RUFFS: «Conectar con Google» — Gmail, Google Calendar y Google Drive con
+una sola autorización OAuth (ver src/google_oauth.py y src/google_drive.py)."""
 
 import asyncio
 import html
@@ -134,7 +134,16 @@ def setup_google_routes() -> APIRouter:
         from src import google_oauth
         st = google_oauth.status(owner)
         st["redirect_uri"], st["same_device"] = _redirect_uri(request)
+        from src import google_drive
+        st["drive_folder"] = await asyncio.to_thread(google_drive.desktop_folder)
         return st
+
+    @router.get("/drive/check")
+    async def drive_check(request: Request):
+        """¿Funciona Google Drive? (permiso dado y «Google Drive API» activada)."""
+        owner = require_user(request)
+        from src import google_drive
+        return await asyncio.to_thread(google_drive.check, owner)
 
     @router.post("/client")
     async def upload_client(request: Request, file: UploadFile = File(None), json_text: str = Form(None)):
@@ -220,6 +229,8 @@ def setup_google_routes() -> APIRouter:
             missing.append("Gmail")
         if google_oauth.SCOPE_CALENDAR not in granted:
             missing.append("Calendar")
+        if google_oauth.SCOPE_DRIVE not in granted:
+            missing.append("Drive")
         owner = entry["owner"]
         await asyncio.to_thread(apply_connection, owner, email)
         try:
@@ -230,8 +241,8 @@ def setup_google_routes() -> APIRouter:
         warn = (f"<p style='color:#fbbf24'>Ojo: no marcaste el permiso de {', '.join(missing)}. "
                 "Vuelve a conectar y marca todas las casillas.</p>") if missing else ""
         return _page("Google conectado ✓", f"""
-<p>RUFFS ya usa <b>{html.escape(email)}</b> para el correo (Gmail) y el calendario (Google Calendar).
-Lo que cambies en RUFFS o en Google se sincroniza en ambos sentidos.</p>{warn}
+<p>RUFFS ya usa <b>{html.escape(email)}</b> para el correo (Gmail), el calendario (Google Calendar)
+y tus archivos de Google Drive. Lo que cambies en RUFFS o en Google se sincroniza en ambos sentidos.</p>{warn}
 <p>Ya puedes cerrar esta pestaña y volver a RUFFS.</p>
 <a class="b" href="/">Abrir RUFFS aquí</a>""", True)
 

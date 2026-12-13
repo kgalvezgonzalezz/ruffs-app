@@ -661,7 +661,10 @@ body.bg-pattern-aurora {
 .skin-prisma .chat-input-top .model-picker-btn #model-picker-label {
   display: inline-block; max-width: min(46vw, 190px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.skin-prisma .chat-input-top:has(> .model-picker-wrap:not(.model-picker-autohide)) > #message { padding-right: min(50vw, 210px); }
+/* Sin :has(): con «:has(> … :not(…))» el navegador revisaba la página entera en
+   cada cambio y un chat largo se trababa al escribir la respuesta. Las clases
+   las pone JS (prismaChrome.js: model-picker-top; app.js: model-picker-autohidden). */
+.skin-prisma.model-picker-top:not(.model-picker-autohidden) .chat-input-top > #message { padding-right: min(50vw, 210px); }
 .skin-prisma .chat-input-top > .model-picker-wrap .model-picker-menu {
   top: auto; bottom: calc(100% + 10px); right: 0; left: auto;
   width: min(360px, calc(100vw - 28px)); max-width: none; transform-origin: bottom right;

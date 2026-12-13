@@ -1623,6 +1623,26 @@ export function closePopup() {
 // Expose for app.js wiring + AI ui_control
 export function getCustomThemes() { return _loadCustomThemes(); }
 
+// RUFFS: los fondos animados se dibujaban a la frecuencia del monitor (180 Hz →
+// el triple de rápido y de trabajo) y leían el color con getComputedStyle en cada
+// cuadro. Ahora: como mucho 60 cuadros por segundo, nada con la ventana oculta y
+// el color se relee una vez por segundo.
+let _bgLastFrame = 0;
+function _bgRAF(draw) {
+  requestAnimationFrame(function _bgStep(ts) {
+    if (document.hidden || ts - _bgLastFrame < 15.5) { requestAnimationFrame(_bgStep); return; }
+    _bgLastFrame = ts;
+    draw();
+  });
+}
+const _bgColorCache = new WeakMap();
+function _bgColor(fn) {
+  const now = performance.now();
+  let c = _bgColorCache.get(fn);
+  if (!c || now - c.t > 1000) { c = { t: now, v: fn() }; _bgColorCache.set(fn, c); }
+  return c.v;
+}
+
 // ── Synapse background effect ──
 // Uses the CSS grid pattern as base, overlays fast-moving small light pulses on grid lines
 function _initSynapse() {
@@ -1678,9 +1698,9 @@ function _initSynapse() {
       canvas.remove();
       return;
     }
-    requestAnimationFrame(draw);
+    _bgRAF(draw);
     ctx.clearRect(0, 0, W, H);
-    const c = getColor();
+    const c = _bgColor(getColor);
 
     // Spawn
     if (pulses.length < MAX_PULSES && Math.random() < 0.12) spawnPulse();
@@ -1762,9 +1782,9 @@ function _initRain() {
       canvas.remove();
       return;
     }
-    requestAnimationFrame(draw);
+    _bgRAF(draw);
     ctx.clearRect(0, 0, W, H);
-    const c = getColor();
+    const c = _bgColor(getColor);
     // Intensity also controls rain speed + spawn rate (feels slower/lighter when dim)
     const intenCss = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bg-effect-intensity'));
     const inten = isNaN(intenCss) ? 1 : intenCss;
@@ -1848,10 +1868,10 @@ function _initConstellations() {
       canvas.remove();
       return;
     }
-    requestAnimationFrame(draw);
+    _bgRAF(draw);
     t += 0.01;
     ctx.clearRect(0, 0, W, H);
-    const c = getColor();
+    const c = _bgColor(getColor);
 
     // Move stars gently
     for (const s of stars) {
@@ -1939,10 +1959,10 @@ function _initPerlinFlow() {
   }
   function draw() {
     if (!document.body.classList.contains('bg-pattern-perlin-flow')) { window.removeEventListener('resize', _onResize); canvas.remove(); return; }
-    requestAnimationFrame(draw);
+    _bgRAF(draw);
     ctx.fillStyle = getFade();
     ctx.fillRect(0, 0, W, H);
-    const c = getColor();
+    const c = _bgColor(getColor);
     particles.forEach(p => {
       const n = _bgSmoothNoise(p.x * 0.004 + t * 0.0008, p.y * 0.004 + 100);
       const angle = n * Math.PI * 6;
@@ -1993,9 +2013,9 @@ function _initPetals() {
   function getColor() { const s = getComputedStyle(document.documentElement); return s.getPropertyValue('--bg-effect-color').trim() || s.getPropertyValue('--fg').trim() || '#9cdef2'; }
   function draw() {
     if (!document.body.classList.contains('bg-pattern-petals')) { window.removeEventListener('resize', _onResize); canvas.remove(); return; }
-    requestAnimationFrame(draw);
+    _bgRAF(draw);
     ctx.clearRect(0, 0, W, H);
-    const c = getColor();
+    const c = _bgColor(getColor);
     const sz = _getEffectSize();
     petals.forEach(p => {
       p.y += p.vy; p.rot += p.vr; p.drift += p.driftSpeed;
@@ -2055,9 +2075,9 @@ function _initSparkles() {
   }
   function draw() {
     if (!document.body.classList.contains('bg-pattern-sparkles')) { window.removeEventListener('resize', _onResize); canvas.remove(); return; }
-    requestAnimationFrame(draw);
+    _bgRAF(draw);
     ctx.clearRect(0, 0, W, H);
-    const c = getColor();
+    const c = _bgColor(getColor);
     const sizeMult = _getEffectSize();
     sparkles.forEach(s => {
       s.phase += s.speed;
@@ -2125,13 +2145,13 @@ function _initEmbers() {
       canvas.remove();
       return;
     }
-    requestAnimationFrame(draw);
+    _bgRAF(draw);
     // Fade previous frame (destination-out keeps canvas transparent where no embers)
     ctx.globalCompositeOperation = 'destination-out';
     ctx.fillStyle = 'rgba(0,0,0,0.18)';
     ctx.fillRect(0, 0, W, H);
     ctx.globalCompositeOperation = 'lighter';
-    const color = getColor();
+    const color = _bgColor(getColor);
     for (let i = embers.length - 1; i >= 0; i--) {
       const e = embers[i];
       e.wobble += 0.03;

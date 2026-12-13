@@ -42,7 +42,10 @@ CALENDAR_LIST_URL = "https://www.googleapis.com/calendar/v3/users/me/calendarLis
 CALDAV_BASE = "https://apidata.googleusercontent.com/caldav/v2/"
 SCOPE_MAIL = "https://mail.google.com/"
 SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar"
-SCOPES = ["openid", "email", SCOPE_MAIL, SCOPE_CALENDAR]
+SCOPE_DRIVE = "https://www.googleapis.com/auth/drive"  # RUFFS: Google Drive (src/google_drive.py)
+SCOPES = ["openid", "email", SCOPE_MAIL, SCOPE_CALENDAR, SCOPE_DRIVE]
+# APIs que usa RUFFS: un solo enlace las activa todas en el proyecto de Google Cloud.
+APIS = ["drive.googleapis.com", "calendar-json.googleapis.com", "caldav.googleapis.com"]
 GMAIL_IMAP = ("imap.gmail.com", 993)
 GMAIL_SMTP = ("smtp.gmail.com", 465)
 _STATE_TTL = 15 * 60
@@ -103,15 +106,34 @@ def parse_client_json(raw) -> dict:
     sec = (inner.get("client_secret") or "").strip()
     if not cid.endswith(".apps.googleusercontent.com") or not sec:
         raise ValueError("No es un cliente OAuth de Google válido: falta client_id (…apps.googleusercontent.com) o client_secret")
-    return {"client_id": cid, "client_secret": sec}
+    return {"client_id": cid, "client_secret": sec, "project_id": str(inner.get("project_id") or "").strip()}
 
 
 def save_client(raw) -> dict:
     c = parse_client_json(raw)
     path = os.path.join(_base_dir(), "client.json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"client_id": c["client_id"], "client_secret": _enc(c["client_secret"])}, f)
+        json.dump({"client_id": c["client_id"], "client_secret": _enc(c["client_secret"]),
+                   "project_id": c.get("project_id", "")}, f)
     return {"client_id": c["client_id"]}
+
+
+def project_of(client: Optional[dict]) -> str:
+    """El proyecto de Google Cloud del cliente: su id o, si no está, el número
+    con el que empieza el client_id (Google Cloud acepta ambos en sus enlaces)."""
+    if not client:
+        return ""
+    if client.get("project_id"):
+        return client["project_id"]
+    m = (client.get("client_id") or "").split("-", 1)[0]
+    return m if m.isdigit() else ""
+
+
+def enable_apis_url(client: Optional[dict] = None) -> str:
+    """Enlace que activa de una vez Drive, Calendar y CalDAV en el proyecto."""
+    url = "https://console.cloud.google.com/flows/enableapi?apiid=" + ",".join(APIS)
+    proj = project_of(client if client is not None else get_client())
+    return url + (f"&project={quote(proj)}" if proj else "")
 
 
 def delete_client() -> None:
@@ -129,7 +151,8 @@ def get_client() -> Optional[dict]:
         try:
             with open(path, encoding="utf-8") as f:
                 d = json.load(f)
-            return {"client_id": d["client_id"], "client_secret": _dec(d["client_secret"]), "source": "ruffs"}
+            return {"client_id": d["client_id"], "client_secret": _dec(d["client_secret"]),
+                    "project_id": d.get("project_id", ""), "source": "ruffs"}
         except Exception as e:  # noqa: BLE001
             logger.warning("google_oauth: client.json ilegible: %s", e)
     try:
@@ -195,6 +218,8 @@ def status(owner: Optional[str]) -> dict:
         "needs_reconnect": bool(t and t.get("needs_reconnect")),
         "email": (t or {}).get("email", ""),
         "scopes": (t or {}).get("scope", "").split(),
+        "drive": SCOPE_DRIVE in (t or {}).get("scope", "").split(),
+        "enable_apis_url": enable_apis_url(c) if c else "",
         "error": (t or {}).get("last_error", ""),
     }
 

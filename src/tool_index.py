@@ -83,6 +83,8 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "generate_image": "Generate an AI image from a text prompt (dibuja, crea una imagen, ilustración, logo, foto). Uses the user's own API key (OpenRouter or OpenAI). Optional model, size/aspect ratio and quality. Not for posters or anything with exact words (use create_poster).",
     "look_at_image": "Ask the vision model a specific question about an image in the chat (attached photo, screenshot, scanned table, receipt, generated image) when you can't see images or need a detail: read a number, small text, a row, a color. «¿qué dice la foto?», «lee la tabla de la imagen». Never search the disk for attached images.",
     "create_spreadsheet": "Create a downloadable Excel spreadsheet (.xlsx) from a table with typed columns (text, integer, number, currency, percent, date) and optional totals: «hazme un Excel», «planilla», «hoja de cálculo», «pásalo a Excel», tables from photos, budgets, lists, reports. Shows a download button in the chat.",
+    "transcribe_audio": "Transcribe audio or video to text locally and free (Whisper): voice notes, WhatsApp audios, recordings, meetings, classes, interviews, podcasts, videos («transcribe este audio», «qué dice esta nota de voz», «pásalo a texto», «resume la reunión grabada», «subtítulos»).",
+    "google_drive": "Google Drive of the user: search, read, download or upload files («busca en mi Drive», «sube esto a Drive», «abre el documento de Google», «guárdalo en mi Google Drive», hoja de cálculo de Google, Google Docs).",
     "create_poster": "Design a printable poster, flyer, sign, notice, announcement, invitation, birthday list, schedule, menu, price list or certificate with EXACT text (letter or A4, PNG + print-ready PDF) in one step: «hazme un cartel / afiche / letrero / aviso para imprimir», «una lámina con estos nombres y fechas». Use it instead of generate_image whenever the words must be exact.",
     "edit_spreadsheet": "Open and change an existing Excel file (one RUFFS created or the user attached): write cells, add rows or a column with a formula, delete, format money/dates, sort, add sheets, and add CHARTS (bars, columns, lines, pie). «agrégale una columna», «ordénalo», «hazle un gráfico», «corrige la celda B5». With no operations it shows the file's content.",
     "edit_word_document": "Open and change an existing Word document (one RUFFS created or the user attached) keeping its formatting: replace text, add paragraphs or sections after a heading, delete, rewrite. «corrige la ortografía», «agrega una conclusión», «cambia el nombre en la carta». With no operations it shows the text.",
@@ -406,6 +408,17 @@ class ToolIndex:
                    "diploma", "certificado", "menú", "menu", "cumpleaños", "cumpleanos", "agenda", "horario",
                    "lámina", "lamina", "anuncio", "señalética", "senaletica"}):
             {"create_poster"},
+        # RUFFS: transcribir audio y video
+        frozenset({"transcribe", "transcribir", "transcripción", "transcripcion", "transcríbelo", "transcribelo",
+                   "audio", "audios", "nota de voz", "notas de voz", "mensaje de voz", "grabación", "grabacion",
+                   "grabé", "grabe", "reunión grabada", "reunion grabada", "podcast", "entrevista", "subtítulos",
+                   "subtitulos", "pásalo a texto", "pasalo a texto", "qué dice", "que dice", "mp3", "m4a", "opus",
+                   "ogg", "wav", "video", "vídeo", "mp4", "transcript", "transcription", "voice note", "recording"}):
+            {"transcribe_audio"},
+        # RUFFS: Google Drive
+        frozenset({"drive", "google drive", "mi unidad", "google docs", "documento de google", "docs de google",
+                   "hoja de google", "sheets", "google sheets", "slides", "google slides", "en la nube", "nube"}):
+            {"google_drive"},
         # RUFFS: planillas de Excel y documentos de Word descargables
         frozenset({"excel", "planilla", "planillas", "xlsx", "hoja de cálculo", "hoja de calculo",
                    "spreadsheet", "spreadsheets", "csv", "tabla", "tablas", "table"}):
@@ -538,7 +551,9 @@ _SERVER_ALIASES = {
     "computer_use": ("computer use", "computer ruffs", "computer-use", "computer_use"),
     # RUFFS: navegador visible (Playwright MCP del catálogo)
     "playwright": ("playwright", "navegador", "browser", "abre la página", "abre la pagina",
-                   "abre el sitio", "entra a la página", "entra a la pagina", "en el navegador"),
+                   "abre el sitio", "entra a la página", "entra a la pagina", "en el navegador",
+                   # plataformas de inversión: el MCP «inversiones» las lee con el navegador
+                   "racional", "fintual", "interactive brokers", "ibkr", "yahoo finance", "investing.com"),
     "ghidra": ("ghidra",),
     "rea": ("rea", "reverse engineering"),
     "agent_desktop": ("agent desktop", "agent-desktop"),
@@ -548,6 +563,12 @@ _SERVER_ALIASES = {
                 "oferta laboral", "ofertas laborales", "ofertas de trabajo", "oferta de trabajo", "buscar trabajo",
                 "busca trabajo", "vacante", "vacantes", "currículum", "curriculum", "computrabajo", "getonboard",
                 "get on board", "indeed", "linkedin jobs", "candidatura", "candidaturas"),
+    # RUFFS: revisar y recomendar inversiones (mcp_servers/investment_advisor)
+    "inversiones": ("inversión", "inversion", "inversiones", "invertir", "invierto", "invierte", "acciones",
+                    "etf", "etfs", "fondo mutuo", "fondos mutuos", "portafolio", "cartera de inversión",
+                    "bolsa de valores", "broker", "racional", "fintual", "interactive brokers", "ibkr",
+                    "dividendo", "dividendos", "stop loss", "stop-loss", "ticker", "tickers", "rsi",
+                    "tipo de cambio", "investment", "investments", "portfolio", "stocks"),
 }
 # Alias tan inequívocos que basta verlos en el prompt de sistema (p. ej. la
 # persona «Computer Ruffs») para incluir el servidor.

@@ -1198,6 +1198,14 @@ async def execute_tool_block(
               else office_files.tool_create_word_document)
         result = await asyncio.to_thread(fn, content, owner)
         desc = f"{tool}: {result.get('file_name') or 'error'}"
+    elif tool == "google_drive":
+        from src import google_drive
+        result = await asyncio.to_thread(google_drive.tool_google_drive, content, owner, session_id)
+        desc = f"google_drive: {(result.get('file_name') or content[:60]).strip()}"
+    elif tool == "transcribe_audio":
+        from src import audio_transcribe
+        result = await asyncio.to_thread(audio_transcribe.tool_transcribe_audio, content, owner, session_id)
+        desc = f"transcribe_audio: {(result.get('file_name') or content[:60]).strip()}"
     elif tool == "create_poster":
         from src import poster
         result = await asyncio.to_thread(poster.tool_create_poster, content, owner, session_id)

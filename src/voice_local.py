@@ -43,6 +43,7 @@ BASE_URL = "https://alphacephei.com/vosk/models/"
 SAMPLE_RATE = 16000
 KEYWORD_CONF = 0.75
 SESSION_IDLE_SECONDS = 90
+WAKE_KEEP_BYTES = SAMPLE_RATE * 2 * 15    # en espera: últimos 15 s de audio
 MAX_SESSION_SECONDS = 10 * 60
 
 # Palabras del vocabulario de cada modelo que suenan como la palabra clave
@@ -259,6 +260,12 @@ class _Session:
         self.kw_end: Optional[float] = None
         self.created = self.last = time.time()
         self.lock = threading.Lock()
+        # RUFFS: el audio del dictado, para que Whisper corrija el texto al
+        # terminar (en espera de la palabra clave solo se guardan los últimos
+        # segundos). Los tiempos de Vosk cuentan desde el inicio de la sesión.
+        self.lang = model_lang(lang)
+        self.audio = bytearray()
+        self.audio_start = 0          # bytes descartados del principio
 
     def text(self) -> str:
         ws = self.words + self.partial
@@ -286,9 +293,25 @@ class _Session:
             return True
         return False
 
+    def _keep_audio(self, pcm: bytes) -> None:
+        self.audio += pcm
+        if self.mode == "wake" and len(self.audio) > WAKE_KEEP_BYTES:
+            cut = len(self.audio) - WAKE_KEEP_BYTES
+            del self.audio[:cut]
+            self.audio_start += cut
+
+    def dictation_pcm(self) -> bytes:
+        """El audio de lo dictado (después de la palabra clave, si la hubo)."""
+        start = 0
+        if self.kw_end is not None:
+            start = max(0, int(self.kw_end * SAMPLE_RATE) * 2 - self.audio_start)
+            start -= start % 2
+        return bytes(self.audio[start:])
+
     def feed(self, pcm: bytes) -> dict:
         with self.lock:
             self.last = time.time()
+            self._keep_audio(pcm)
             if self.free.AcceptWaveform(pcm):
                 self.words += json.loads(self.free.Result()).get("result", [])
                 self.partial = []
@@ -303,6 +326,7 @@ class _Session:
                 if self._check_keyword(g):
                     self.mode = "dictate"      # sigue la misma grabación como dictado
                     out.update(wake=True, mode="dictate")
+                    _prewarm_whisper()
                 else:
                     # En espera solo importa lo reciente: no acumular horas de texto.
                     if len(self.words) > 200:
@@ -316,7 +340,26 @@ class _Session:
         with self.lock:
             self.words += json.loads(self.free.FinalResult()).get("result", [])
             self.partial = []
-            return self.text() if self.mode == "dictate" else ""
+            if self.mode != "dictate":
+                return ""
+            text = self.text()
+            pcm = self.dictation_pcm()
+        # RUFFS: Whisper vuelve a escuchar lo dictado y corrige el texto (tildes,
+        # signos, palabras que Vosk confunde). Si no está listo, queda el de Vosk.
+        try:
+            from services.stt import whisper_local
+            return whisper_local.refine_pcm(pcm, language=self.lang, fallback=text)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("refine: %s", e)
+            return text
+
+
+def _prewarm_whisper() -> None:
+    try:
+        from services.stt import whisper_local
+        whisper_local.prewarm()
+    except Exception:
+        pass
 
 
 def _partial_words(rec) -> list[dict]:
@@ -341,6 +384,8 @@ def open_session(owner: str, mode: str, lang: str = "", keyword: str = "RUFFS") 
     _cleanup()
     s = _Session(owner, mode, lang, keyword)
     _sessions[s.id] = s
+    if mode == "dictate":
+        _prewarm_whisper()
     return s.id
 
 

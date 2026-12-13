@@ -40,6 +40,7 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              # RUFFS: preguntarle a una imagen; planillas y Word descargables
              "look_at_image", "create_spreadsheet", "create_word_document",
              "edit_spreadsheet", "edit_word_document", "create_poster",
+             "google_drive", "transcribe_audio",
              "manage_tasks", "api_call", "ask_teacher", "manage_skills",
              "suggest_document",
              "manage_endpoints", "manage_mcp", "manage_webhooks",

@@ -1,6 +1,6 @@
 fastapi
-# RUFFS: sin torch / faster-whisper (modelos y voz locales, varios GB) ni
-# PyMuPDF (AGPL-3.0, opcional en Odysseus). Ver requirements-optional.txt.
+# RUFFS: sin torch (varios GB) ni PyMuPDF (AGPL-3.0, opcional en Odysseus).
+# Ver requirements-optional.txt.
 duckduckgo-search
 markitdown[docx,pptx,xlsx,xls]==0.1.5
 uvicorn
@@ -21,9 +21,16 @@ pypdfium2>=4.30
 # RUFFS: voz local sin internet (dictado y palabra de activación), Apache-2.0.
 # 0.3.45 no trae rueda para Mac: allí se instala 0.3.44 (universal2).
 vosk>=0.3.44
+# RUFFS: transcripción gratis en el PC con Whisper (MIT; motor CTranslate2, sin
+# torch, ~50 MB). Corre en un proceso aparte con CPU limitada; el modelo se
+# descarga la primera vez (services/stt/whisper_local.py).
+faster-whisper>=1.1
 # RUFFS: MCP de empleos — búsqueda en LinkedIn/Indeed (MIT) y CV en PDF (LGPL-3.0)
 python-jobspy>=1.1
 fpdf2>=2.7
+# RUFFS: MCP de inversiones — precios, históricos y fundamentales (Apache-2.0)
+yfinance>=0.2.54
+pandas
 beautifulsoup4
 charset-normalizer
 numpy

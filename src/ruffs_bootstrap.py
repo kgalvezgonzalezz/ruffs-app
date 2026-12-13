@@ -99,3 +99,28 @@ def enable_free_voice_once() -> bool:
     if changed:
         logger.info("RUFFS: voz gratuita del dispositivo activada (%s)", ", ".join(changed))
     return bool(changed)
+
+
+WHISPER_AUTO_MARKER = "ruffs_whisper_auto_v1"
+
+
+def whisper_auto_model_once() -> bool:
+    """Whisper local en «Automático» una sola vez en instalaciones viejas.
+
+    settings.json guarda todos los valores, así que las instalaciones anteriores
+    tienen stt_model = "base" (el valor por defecto de antes) aunque nadie lo
+    eligiera. Se pasa a "auto" (small o base según el equipo), salvo si la
+    persona usa el proveedor «Local (Whisper)»: ahí «base» pudo ser su elección.
+    Devuelve True si cambió algo."""
+    from src.settings import load_settings, save_settings
+
+    settings = dict(load_settings())
+    if settings.get(WHISPER_AUTO_MARKER):
+        return False
+    changed = False
+    if (settings.get("stt_model") or "base") == "base" and settings.get("stt_provider") != "local":
+        settings["stt_model"] = "auto"
+        changed = True
+    settings[WHISPER_AUTO_MARKER] = True
+    save_settings(settings)
+    return changed

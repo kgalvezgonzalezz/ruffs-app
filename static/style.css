@@ -36054,3 +36054,13 @@ body.theme-frosted .modal {
   line-height: 1.4;
   color: color-mix(in srgb, var(--fg) 45%, transparent);
 }
+
+/* RUFFS: chats largos. El navegador no calcula estilos, diseño ni pintura de
+   los mensajes fuera de la vista (cada cambio mientras llega una respuesta
+   costaba ~90 ms con 300 mensajes; así, ~3 veces menos). Se aplica a todos los
+   mensajes desde que aparecen: así el navegador recuerda su altura real
+   («auto») y el chat no salta al llegar mensajes nuevos. */
+#chat-history > .msg {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
+}

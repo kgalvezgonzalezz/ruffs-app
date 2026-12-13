@@ -313,6 +313,16 @@ Create a downloadable Word (.docx) from Markdown.""",
 ```
 Printable poster/flyer/sign with EXACT text (PNG + PDF) in one call. Use it instead of generate_image whenever the words must be exact; don't re-check it with look_at_image.""",
 
+    "google_drive": """```google_drive
+{"action": "search", "query": "presupuesto"}
+```
+The user's Google Drive. Actions: search (query, folder), read (file = id or link from search), download (file, format) → shown in the chat with Open/Download buttons, upload (file = "last", /api/generated-file/<id> or a path; folder; convert).""",
+
+    "transcribe_audio": """```transcribe_audio
+{"file": "last", "timestamps": false}
+```
+Audio or video → text, free and on this PC (Whisper). file: "last" = latest audio/video attached in this chat, an attachment id or a path. Then summarize/translate/answer about it.""",
+
     "edit_spreadsheet": """```edit_spreadsheet
 {"file": "last", "operations": [{"op": "add_column", "header": "Total", "formula": "=B{r}*C{r}", "type": "currency"}, {"op": "add_chart", "chart": "column", "title": "Ventas", "categories": "A2:A32", "values": ["B2:B32"]}]}
 ```

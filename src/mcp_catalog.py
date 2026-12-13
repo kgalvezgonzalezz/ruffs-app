@@ -158,6 +158,16 @@ def catalog() -> list[dict]:
             "package": "empleos_server.py",
         },
         {
+            # RUFFS: revisar y recomendar inversiones (mcp_servers/investment_advisor).
+            # Calcula; para leer brokers y plataformas usa el navegador (Playwright).
+            "key": "inversiones",
+            "name": "Inversiones (analizar y recomendar inversiones)",
+            "command": "{ruffs_python}",
+            "args": ["{ruffs_dir}/mcp_servers/investment_advisor/server.py"],
+            "env": {"PYTHONIOENCODING": "utf-8"},
+            "package": "investment_advisor/server.py",
+        },
+        {
             "key": "rea",
             "name": "REA (ingeniería inversa de apps, binarios y webs)",
             "command": "npx",

@@ -160,7 +160,8 @@ def test_builtin_image_skill(tmp_path):
     from services.memory.skills import SkillsManager
     sm = SkillsManager(str(tmp_path))
     sk = sm.load(owner="ana")
-    assert [(s["name"], s.get("builtin")) for s in sk] == [("image-generation", True)]
+    assert ("image-generation", True) in [(s["name"], s.get("builtin")) for s in sk]
+    assert all(s.get("builtin") for s in sk)
     rel = lambda q: [x["name"] for x in sm.get_relevant_skills(q, skills=sk, threshold=0.25, max_items=3, min_confidence=0.6)]
     assert rel("genera una imagen de un perro astronauta") == ["image-generation"]
     assert rel("agrégale un sombrero a esta foto") == ["image-generation"]
@@ -168,7 +169,7 @@ def test_builtin_image_skill(tmp_path):
     assert sm.delete_skill("image-generation", owner="ana") is False
     md = sm.read_skill_md("image-generation", owner="ana")
     assert "edit_image" in md and "generate_image" in md and "US$0.04" in md
-    assert sm.load(owner="beto")[0]["name"] == "image-generation"     # para todas las personas
+    assert "image-generation" in [s["name"] for s in sm.load(owner="beto")]     # para todas las personas
 
 
 def test_settings_lists_image_models_and_bad_setting_falls_back(monkeypatch):

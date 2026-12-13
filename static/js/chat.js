@@ -1155,8 +1155,64 @@ import createResearchSynapse from './researchSynapse.js';
         return (text || '').slice(last.index + last[0].length).trimStart();
       }
 
+      // RUFFS: el texto llega en muchos trozos por segundo y cada render vuelve a
+      // convertir TODO el markdown de la ronda (y mide la altura, lo que obliga
+      // al navegador a recalcular la página entera). En un chat largo eso
+      // bloqueaba la página —y el fondo animado— durante toda la respuesta. Ahora
+      // se agrupan: como mucho un render por cuadro, más espaciado si cada render
+      // sale caro. _renderStream(true) dibuja ya (al cerrar una ronda).
+      let _rsRaf = 0, _rsLast = 0, _rsCost = 0;
+      _renderStream = (now) => {
+        if (now === true) {
+          if (_rsRaf) { cancelAnimationFrame(_rsRaf); _rsRaf = 0; }
+          _rsLast = performance.now();
+          _renderStreamNow();
+          return;
+        }
+        if (_rsRaf) return;
+        const gap = Math.min(250, Math.max(40, _rsCost * 4));
+        const wait = gap - (performance.now() - _rsLast);
+        const run = () => {
+          _rsRaf = 0;
+          if (_streamSawDone || roundFinalized) return;
+          const t0 = performance.now();
+          _rsLast = t0;
+          _renderStreamNow();
+          _rsCost = performance.now() - t0;
+        };
+        if (wait <= 0) { _rsRaf = requestAnimationFrame(run); return; }
+        _rsRaf = requestAnimationFrame(function _rsWait() {
+          if (performance.now() - _rsLast >= gap) run();
+          else _rsRaf = requestAnimationFrame(_rsWait);
+        });
+      };
+
+      let _thRaf = 0, _thLast = 0;
+      const _renderThinkNow = (closing) => {
+        _thLast = performance.now();
+        if (!_liveThinkInner) return;
+        let src = roundText;
+        if (closing) {  // el razonamiento terminó: solo hasta la última etiqueta de cierre
+          const closeRe = /<\/(?:think(?:ing)?|thought)>|<channel\|>/gi;
+          let m, last = null;
+          while ((m = closeRe.exec(src)) !== null) last = m;
+          if (last) src = src.slice(0, last.index);
+        }
+        // Extract raw thinking text (strip known thinking wrappers and prefixes)
+        let thinkText = src
+          .replace(/<\/?(?:think(?:ing)?|thought)(?:\s+[^>]*)?>/gi, '')
+          .replace(/<\|channel>thought\s*\n?/gi, '')
+          .replace(/<\|channel>response\s*\n?/gi, '')
+          .replace(/<channel\|>/gi, '');
+        thinkText = thinkText.replace(/^\s*Thinking(?:\s+Process)?:\s*/i, '');
+        _liveThinkInner.innerHTML = markdownModule.mdToHtml(thinkText);
+        // Keep thinking box scrolled to bottom
+        const thinkBox = _liveThinkInner.closest('.thinking-content');
+        if (thinkBox) thinkBox.scrollTop = thinkBox.scrollHeight;
+      };
+
       // Direct render helper for streaming text
-      _renderStream = () => {
+      const _renderStreamNow = () => {
         let dt = stripToolBlocks(roundText);
         const bodyEl = roundHolder.querySelector('.body');
         const contentEl = _ensureStreamLayout(bodyEl);
@@ -1582,22 +1638,19 @@ import createResearchSynapse from './researchSynapse.js';
                     _liveThinkSpinnerSlot.appendChild(_wp.element);
                   }
                 } else if (hasUnclosedThink && isThinking) {
-                  if (_liveThinkInner) {
-                    // Extract raw thinking text (strip known thinking wrappers and prefixes)
-                    var thinkText = roundText
-                      .replace(/<\/?(?:think(?:ing)?|thought)(?:\s+[^>]*)?>/gi, '')
-                      .replace(/<\|channel>thought\s*\n?/gi, '')
-                      .replace(/<\|channel>response\s*\n?/gi, '')
-                      .replace(/<channel\|>/gi, '');
-                    thinkText = thinkText.replace(/^\s*Thinking(?:\s+Process)?:\s*/i, '');
-                    _liveThinkInner.innerHTML = markdownModule.mdToHtml(thinkText);
-                    // Keep thinking box scrolled to bottom
-                    var thinkBox = _liveThinkInner.closest('.thinking-content');
-                    if (thinkBox) thinkBox.scrollTop = thinkBox.scrollHeight;
+                  // RUFFS: agrupado (antes, un render completo del razonamiento por trozo)
+                  if (_liveThinkInner && !_thRaf) {
+                    _thRaf = requestAnimationFrame(function _thStep() {
+                      if (performance.now() - _thLast < 80) { _thRaf = requestAnimationFrame(_thStep); return; }
+                      _thRaf = 0;
+                      if (isThinking) _renderThinkNow();
+                    });
                   }
                   uiModule.scrollHistory();
                   continue;
                 } else if (!hasUnclosedThink && isThinking) {
+                  if (_thRaf) { cancelAnimationFrame(_thRaf); _thRaf = 0; }
+                  _renderThinkNow(true);
                   isThinking = false;
                   var _thinkTextLen = _liveThinkInner ? _liveThinkInner.textContent.trim().length : 0;
 
@@ -1976,7 +2029,7 @@ import createResearchSynapse from './researchSynapse.js';
                   if (_liveThinkContent) _liveThinkContent.id = _thinkId2;
                   if (_liveThinkToggle) _liveThinkToggle.id = _thinkId2 + '-toggle';
                 }
-                _renderStream();
+                _renderStream(true);
                 // --- Finalize current text bubble (only once per round) ---
                 if (!roundFinalized) {
                   roundFinalized = true;
@@ -2271,7 +2324,7 @@ import createResearchSynapse from './researchSynapse.js';
                 if (_isBg) continue;
                 _cancelThinkingTimer();
                 _removeThinkingSpinner();
-                _renderStream();
+                _renderStream(true);
                 // Mark thread as connected to bubble below
                 const _activeThread = document.querySelector('.agent-thread.streaming');
                 if (_activeThread) {
@@ -2384,7 +2437,7 @@ import createResearchSynapse from './researchSynapse.js';
         throw new Error('Stream closed before completion');
       }
 
-      _renderStream();
+      _renderStream(true);
       _cancelThinkingTimer();
       _removeThinkingSpinner();
       // Stop any thread pulse animations
@@ -2654,7 +2707,7 @@ import createResearchSynapse from './researchSynapse.js';
       } // end if (!_isBgFinal)
 
     } catch (err) {
-      _renderStream();
+      _renderStream(true);
       // Clean up any active spinner (e.g. "Generating response" during tool calls)
       if (spinner && spinner.element) spinner.destroy();
       _cancelThinkingTimer();

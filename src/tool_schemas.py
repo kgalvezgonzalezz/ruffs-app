@@ -1270,6 +1270,46 @@ FUNCTION_TOOL_SCHEMAS = [
             }
         }
     },
+    # RUFFS: Google Drive (src/google_drive.py)
+    {
+        "type": "function",
+        "function": {
+            "name": "google_drive",
+            "description": "Work with the user's Google Drive: search files (by name or content), read a file's text (Google Docs/Sheets/Slides, PDF, Word, Excel, text), download a file into the chat (with Open/Download buttons), or upload a file to Drive (a file created in RUFFS: 'last' or /api/generated-file/<id>; an attachment's path; or a path in the user's folders). Search first to get the id. If the user has Google Drive for desktop, its folder also appears among the user's folders and can be used directly.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["search", "read", "download", "upload"]},
+                    "query": {"type": "string", "description": "search: words to find in names or content (empty = most recent files)"},
+                    "folder": {"type": "string", "description": "search: only inside this folder (name or link). upload: Drive folder name to put the file in (created if missing)"},
+                    "file": {"type": "string", "description": "read/download: the Drive file id or link (from search). upload: 'last', /api/generated-file/<id> or a local path"},
+                    "format": {"type": "string", "enum": ["docx", "xlsx", "pptx", "pdf", "txt", "csv"], "description": "download of a Google Docs/Sheets/Slides file: format to export (default docx/xlsx/pptx)"},
+                    "convert": {"type": "boolean", "description": "upload: convert Word/Excel/PowerPoint/CSV into Google Docs/Sheets/Slides"},
+                    "name": {"type": "string", "description": "upload: optional new name in Drive"},
+                    "limit": {"type": "integer", "description": "search: max results (default 15)"},
+                },
+                "required": ["action"]
+            }
+        }
+    },
+    # RUFFS: transcribir audio y video gratis en el PC (src/audio_transcribe.py)
+    {
+        "type": "function",
+        "function": {
+            "name": "transcribe_audio",
+            "description": "Transcribe an audio or video file to text, free and locally on this computer (Whisper; it runs at low priority so the PC stays usable). Works with voice notes (WhatsApp .opus/.ogg), mp3, m4a, wav, meetings, classes and videos (mp4, mov, mkv…). file: 'last' = the latest audio/video the user attached in this chat (default), an attachment id, a file created in RUFFS or a path in the user's folders. Long transcripts are also saved as a .txt with Open/Download buttons. After transcribing you can summarize, translate or answer questions about it.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file": {"type": "string", "description": "'last' (default), attachment id, /api/generated-file/<id> or a path"},
+                    "language": {"type": "string", "description": "Optional 2-letter language code (es, en, pt…). Empty = auto-detect"},
+                    "timestamps": {"type": "boolean", "description": "Include [mm:ss] times per segment (useful for meetings and videos)"},
+                    "save": {"type": "boolean", "description": "Always save the transcript as a .txt file"},
+                },
+                "required": []
+            }
+        }
+    },
     # RUFFS: editar Excel y Word existentes (se ven en el editor de Office de RUFFS)
     {
         "type": "function",

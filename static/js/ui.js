@@ -454,6 +454,7 @@ export function scrollHistory() {
   if (_scrollThrottleTimer) return;
   _scrollThrottleTimer = setTimeout(() => { _scrollThrottleTimer = null; }, 500);
   if (!_scrollRafId) {
+    _lastAutoTop = -1;
     _scrollRafId = requestAnimationFrame(_smoothScrollStep);
   }
 }
@@ -468,23 +469,31 @@ function _smoothScrollStep() {
   const current = box.scrollTop;
   const diff = target - current;
 
-  // If user scrolled up significantly, don't force them down
-  if (diff > 300) {
+  // If the user scrolled up while we were following the reply, stop.
+  // RUFFS: antes se cortaba si faltaban más de 300 px, pero la respuesta ahora
+  // se dibuja en bloques (más rápido en chats largos) y crecía más de eso de una
+  // vez: el chat dejaba de bajar solo. Se detecta el scroll del usuario
+  // comparando con la posición que dejó el propio desplazamiento.
+  if (_lastAutoTop >= 0 && current < _lastAutoTop - 4) {
     _scrollRafId = null;
+    _lastAutoTop = -1;
     return;
   }
 
   if (diff <= 1) {
     box.scrollTop = target;
     _scrollRafId = null;
+    _lastAutoTop = -1;
     return;
   }
 
-  // Lerp: gentle catch-up
-  const factor = window.innerWidth <= 768 ? 0.4 : 0.2;
+  // Lerp: gentle catch-up (más rápido si queda mucho)
+  const factor = diff > 600 ? 0.5 : (window.innerWidth <= 768 ? 0.4 : 0.2);
   box.scrollTop = current + diff * factor;
+  _lastAutoTop = box.scrollTop;
   _scrollRafId = requestAnimationFrame(_smoothScrollStep);
 }
+let _lastAutoTop = -1;
 
 /**
  * Instant scroll to bottom — use for non-streaming contexts

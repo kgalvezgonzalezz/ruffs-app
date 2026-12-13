@@ -82,7 +82,12 @@ function _renderStats() {
     if (ctxVal == null && !welcome) {
       const len = _contextLength();
       if (len > 0) {
-        const chars = (($('chat-history') || {}).innerText || '').length;
+        // innerText de todo el chat obliga a recalcular la página: se mide una
+        // vez por cantidad de mensajes, no en cada trozo de la respuesta.
+        const sid = (window.sessionModule && window.sessionModule.getCurrentSessionId) ? window.sessionModule.getCurrentSessionId() : '';
+        const key = sid + ':' + st.count;
+        if (_charsCache.key !== key) _charsCache = { key, chars: (($('chat-history') || {}).innerText || '').length };
+        const chars = _charsCache.chars;
         ctxVal = Math.min(100, Math.round((chars / 4 / len) * 1000) / 10);
         estimated = true;
       }
@@ -120,9 +125,13 @@ function _contextLength() {
   }
   return 0;
 }
+// RUFFS: el observador del chat llamaba a esto en cada trozo de la respuesta
+// (recorriendo todos los mensajes). Como mucho cada 0,6 s.
+let _statsLast = 0, _charsCache = { key: '', chars: 0 };
 function _scheduleStats() {
   if (_statsTimer) return;
-  _statsTimer = requestAnimationFrame(_renderStats);
+  const wait = Math.max(0, 600 - (performance.now() - _statsLast));
+  _statsTimer = setTimeout(() => requestAnimationFrame(() => { _statsLast = performance.now(); _renderStats(); }), wait);
 }
 
 // ── Helpers that remember how to undo ──

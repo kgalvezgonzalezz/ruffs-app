@@ -62,8 +62,13 @@ DEFAULT_SETTINGS = {
     # dispositivo). Con esto aparece el micrófono en la caja de mensaje.
     "stt_enabled": True,
     "stt_provider": "browser",
-    "stt_model": "base",
+    # RUFFS: «auto» = Whisper small o base según el equipo (services/stt/whisper_local.py).
+    "stt_model": "auto",
     "stt_language": "",
+    # RUFFS: Whisper local. stt_cpu = cuánta CPU puede usar (bajo/equilibrado/alto);
+    # stt_refine = al terminar un dictado con la voz local, Whisper corrige el texto.
+    "stt_cpu": "equilibrado",
+    "stt_refine": True,
     # RUFFS: al dejar de hablar (micrófono o palabra de activación) el mensaje
     # se envía solo; stt_silence_ms = cuánto silencio cuenta como «terminé».
     "stt_auto_send": True,

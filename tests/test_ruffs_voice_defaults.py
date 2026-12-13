@@ -78,3 +78,18 @@ def test_only_the_disabled_half_is_switched(tmp_path, monkeypatch):
     s = _saved(f)
     assert s["stt_provider"] == "local"
     assert s["tts_provider"] == "browser"
+
+
+def test_whisper_auto_model_migration(tmp_path, monkeypatch):
+    # Instalación vieja: «base» guardado sin haberlo elegido → «auto», una sola vez.
+    f = _settings_file(tmp_path, monkeypatch, {"stt_provider": "browser", "stt_model": "base"})
+    assert B.whisper_auto_model_once() is True
+    assert _saved(f)["stt_model"] == "auto"
+    s = _saved(f)
+    s["stt_model"] = "base"          # si después elige «base», se respeta
+    f.write_text(json.dumps(s), encoding="utf-8")
+    S._invalidate_caches()
+    assert B.whisper_auto_model_once() is False and _saved(f)["stt_model"] == "base"
+    # Quien usa «Local (Whisper)» con base lo eligió: no se toca.
+    f = _settings_file(tmp_path, monkeypatch, {"stt_provider": "local", "stt_model": "base"})
+    assert B.whisper_auto_model_once() is False and _saved(f)["stt_model"] == "base"

@@ -1174,8 +1174,52 @@ async function initSttSettings() {
   var voskRow = el('set-sttVoskRow');
   var voskStatus = el('set-sttVoskStatus');
   var voskDownload = el('set-sttVoskDownload');
+  // RUFFS: Whisper local
+  var whisperWrap = el('set-sttWhisperWrap');
+  var refineRow = el('set-sttRefineRow');
+  var refineToggle = el('set-sttRefineToggle');
+  var cpuSelect = el('set-sttCpuSelect');
+  var wModelSel = el('set-sttWhisperModelSelect');
+  var wStatus = el('set-sttWhisperStatus');
+  var wDownload = el('set-sttWhisperDownload');
   // STT was removed from AI Defaults — bail if the UI isn't present.
   if (!provSel) return;
+  if (wModelSel && modelSelect && !wModelSel.options.length) {
+    Array.prototype.forEach.call(modelSelect.options, function(o) { wModelSel.appendChild(o.cloneNode(true)); });
+  }
+
+  // RUFFS: estado de Whisper local (motor, modelo, descarga, CPU).
+  var _wPoll = null;
+  function _usesWhisper() { var p = provSel.value; return p === 'local' || p === 'vosk' || p === 'browser'; }
+  async function refreshWhisperStatus() {
+    if (!whisperWrap || !_usesWhisper()) return;
+    try {
+      var st = await (await fetch('/api/stt/whisper/status', { credentials: 'same-origin' })).json();
+      var d = st.download || {};
+      var why = st.auto ? ' (elegido para tu PC: ' + st.cores + ' núcleos, ' + Math.round(st.ram_gb) + ' GB de RAM)' : '';
+      var cpu = 'usa hasta ' + st.threads + (st.threads === 1 ? ' núcleo' : ' núcleos') + ' de ' + st.cores + ', con prioridad baja';
+      wDownload.style.display = 'none';
+      if (!st.engine) {
+        wStatus.textContent = 'El motor Whisper no está instalado en este RUFFS (llega con la actualización).';
+      } else if (st.ready) {
+        wStatus.textContent = '✓ Listo: modelo ' + st.model + why + '; ' + cpu + '.' + (st.busy ? ' Transcribiendo ahora…' : '');
+        clearInterval(_wPoll); _wPoll = null;
+      } else if (d.status === 'downloading') {
+        wStatus.textContent = 'Descargando el modelo ' + st.model + '… ' + Math.round((d.progress || 0) * 100) + ' % de ' + st.size_mb + ' MB';
+        if (!_wPoll) _wPoll = setInterval(refreshWhisperStatus, 1500);
+      } else {
+        wStatus.textContent = (d.error ? d.error + ' ' : '') + 'Falta descargar el modelo ' + st.model + why + ' (' + st.size_mb + ' MB, una sola vez).';
+        wDownload.style.display = '';
+        clearInterval(_wPoll); _wPoll = null;
+      }
+    } catch (e) { wStatus.textContent = 'No se pudo consultar Whisper local.'; }
+  }
+  if (wDownload) wDownload.addEventListener('click', async function() {
+    wDownload.style.display = 'none';
+    var r = await fetch('/api/stt/whisper/download', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(function() { return null; });
+    if (r && !r.ok) { var j = await r.json().catch(function() { return {}; }); wStatus.textContent = (j.detail && j.detail.message) || 'No se pudo descargar.'; return; }
+    refreshWhisperStatus();
+  });
 
   // RUFFS: estado de la voz local (Vosk). Dentro de la ventana de RUFFS el
   // reconocimiento del navegador no funciona, así que «Browser API» también
@@ -1204,16 +1248,20 @@ async function initSttSettings() {
   });
 
   function isEndpoint() { return provSel.value.startsWith('endpoint:'); }
-  function getModel() { return isEndpoint() ? modelInput.value : modelSelect.value; }
+  function getModel() { return isEndpoint() ? modelInput.value : (wModelSel ? wModelSel.value : modelSelect.value); }
 
   function updateVisibility() {
     var prov = provSel.value;
-    var showModel = prov === 'local' || prov.startsWith('endpoint:');
+    // RUFFS: el modelo de Whisper se elige en su propio bloque; aquí solo el de una API.
+    var showModel = wModelSel ? prov.startsWith('endpoint:') : (prov === 'local' || prov.startsWith('endpoint:'));
     var showLang = prov !== 'disabled';
     modelRow.style.display = showModel ? 'flex' : 'none';
     langRow.style.display = showLang ? 'flex' : 'none';
     if (silenceRow && autoSendToggle) silenceRow.style.display = autoSendToggle.checked ? 'flex' : 'none';
     refreshVoskStatus();
+    if (whisperWrap) whisperWrap.style.display = _usesWhisper() ? '' : 'none';
+    if (refineRow) refineRow.style.display = prov === 'local' ? 'none' : 'flex';
+    refreshWhisperStatus();
     if (isEndpoint()) {
       modelSelect.style.display = 'none'; modelInput.style.display = '';
     } else {
@@ -1250,6 +1298,12 @@ async function initSttSettings() {
     var settings = await settingsRes.json();
     if (settings.stt_provider) provSel.value = settings.stt_provider;
     if (settings.stt_model) { modelSelect.value = settings.stt_model; modelInput.value = settings.stt_model; }
+    if (wModelSel) {
+      wModelSel.value = settings.stt_model || 'auto';
+      if (wModelSel.selectedIndex < 0) wModelSel.value = 'auto';
+    }
+    if (cpuSelect) cpuSelect.value = settings.stt_cpu || 'equilibrado';
+    if (refineToggle) refineToggle.checked = settings.stt_refine !== false;
     if (settings.stt_language) langInput.value = settings.stt_language;
     if (sttEnabledToggle) sttEnabledToggle.checked = settings.stt_enabled !== false;
     if (autoSendToggle) autoSendToggle.checked = settings.stt_auto_send !== false;
@@ -1272,7 +1326,8 @@ async function initSttSettings() {
       var enabled = sttEnabledToggle ? sttEnabledToggle.checked : false;
       await fetch('/api/auth/settings', { method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stt_enabled: enabled, stt_provider: provSel.value, stt_model: getModel() || 'base', stt_language: langInput.value.trim(),
+        body: JSON.stringify({ stt_enabled: enabled, stt_provider: provSel.value, stt_model: getModel() || 'auto', stt_language: langInput.value.trim(),
+          stt_cpu: cpuSelect ? cpuSelect.value : 'equilibrado', stt_refine: refineToggle ? refineToggle.checked : true,
           stt_auto_send: autoSendToggle ? autoSendToggle.checked : true, stt_silence_ms: silenceSelect ? parseInt(silenceSelect.value, 10) || 1500 : 1500 }) });
       if (window.ruffsVoice) window.ruffsVoice.configure({
         autoSend: autoSendToggle ? autoSendToggle.checked : true,
@@ -1295,6 +1350,11 @@ async function initSttSettings() {
   if (sttEnabledToggle) sttEnabledToggle.addEventListener('change', function() { syncSttDisabled(); saveSTT(); });
   if (autoSendToggle) autoSendToggle.addEventListener('change', function() { updateVisibility(); saveSTT(); });
   if (silenceSelect) silenceSelect.addEventListener('change', saveSTT);
+  // RUFFS: Whisper local
+  function saveAndRefresh() { saveSTT().then(refreshWhisperStatus); }
+  if (wModelSel) wModelSel.addEventListener('change', saveAndRefresh);
+  if (cpuSelect) cpuSelect.addEventListener('change', saveAndRefresh);
+  if (refineToggle) refineToggle.addEventListener('change', saveSTT);
 }
 
 /* ═══════════════════════════════════════════
@@ -3439,8 +3499,9 @@ async function initUnifiedIntegrations() {
     _googleStatus = googleRes || {};
     if (googleRes && (googleRes.connected || googleRes.needs_reconnect)) {
       items.push({
-        type: 'google', id: '__google__', name: 'Google (Gmail + Calendar)',
-        detail: (googleRes.email || '') + (googleRes.needs_reconnect ? ' — hay que volver a conectar' : ' — correo y calendario sincronizados'),
+        type: 'google', id: '__google__', name: 'Google (Gmail + Calendar + Drive)',
+        detail: (googleRes.email || '') + (googleRes.needs_reconnect ? ' — hay que volver a conectar'
+          : (googleRes.drive ? ' — correo, calendario y Drive' : ' — correo y calendario (falta añadir Drive)')),
         enabled: !!googleRes.connected, data: googleRes,
       });
     }
@@ -3531,7 +3592,7 @@ async function initUnifiedIntegrations() {
     if (g.connected) return '';
     const txt = g.needs_reconnect
       ? 'Google dejó de dar acceso a RUFFS. Vuelve a conectar para seguir sincronizando el correo y el calendario.'
-      : '¿Usas Gmail o Google Calendar? Conéctalos con tu cuenta de Google: correo y calendario sincronizados en ambos sentidos, sin contraseñas.';
+      : '¿Usas Gmail, Google Calendar o Google Drive? Conéctalos con tu cuenta de Google: correo, calendario y archivos al alcance de RUFFS, sin contraseñas.';
     return `<div class="intg-google-banner" style="display:flex;align-items:center;gap:10px;padding:9px 11px;margin-bottom:8px;border:1px solid color-mix(in srgb, var(--accent, var(--red)) 35%, transparent);border-radius:8px;background:color-mix(in srgb, var(--accent, var(--red)) 7%, transparent);font-size:11.5px;">
         <span style="opacity:0.8;flex-shrink:0">${INTG_TYPES.google.icon}</span>
         <span style="flex:1;line-height:1.4">${txt}</span>
@@ -3796,8 +3857,39 @@ async function initUnifiedIntegrations() {
     });
   }
 
-  // ── Google (RUFFS): Gmail + Google Calendar con OAuth ──
+  // ── Google (RUFFS): Gmail + Google Calendar + Google Drive con OAuth ──
   let _googlePoll = null;
+  function _driveDesktopHtml(st) {
+    const box = 'font-size:11.5px;line-height:1.5;opacity:0.85;margin-top:10px;padding:8px 10px;border:1px dashed var(--border, rgba(127,127,127,.3));border-radius:8px';
+    if (st.drive_folder) {
+      return `<div style="${box}"><b>✓ Google Drive para escritorio detectado</b> en <code>${esc(st.drive_folder)}</code>. RUFFS ya puede leer y guardar archivos ahí (pídele «guárdalo en mi Google Drive»).</div>`;
+    }
+    return `<div style="${box}"><b>Lo más fácil para Google Drive:</b> instala <a href="https://www.google.com/drive/download/" target="_blank" rel="noopener">Google Drive para escritorio</a> (gratis) e inicia sesión con tu cuenta. RUFFS detecta solo la carpeta «Mi unidad» y puede leer y guardar archivos ahí, sin configurar nada más.</div>`;
+  }
+  function _driveHtml(st) {
+    if (st.drive) {
+      return `<b>Google Drive:</b> <span id="gg-drive-state">comprobando…</span>`;
+    }
+    return `<b>Google Drive:</b> falta darle permiso a RUFFS. Son dos pasos:
+      <ol style="padding-left:18px;margin:4px 0">
+        <li><a href="${esc(st.enable_apis_url || '#')}" target="_blank" rel="noopener">Activa Google Drive API</a> en tu proyecto (pulsa <b>Habilitar</b>).</li>
+        <li><button class="admin-btn-sm" id="gg-drive-add">Añadir Google Drive</button> y acepta el permiso de Drive.</li>
+      </ol>`;
+  }
+  async function _checkDrive(st) {
+    const out = el('gg-drive-state');
+    if (!out) return;
+    out.textContent = 'comprobando…';
+    let d = {};
+    try { d = await (await fetch('/api/google/drive/check', { credentials: 'same-origin' })).json(); } catch (_) {}
+    if (d.ok) {
+      out.innerHTML = '<span style="color:var(--green,#50fa7b)">✓ listo</span> — pídele a RUFFS «busca en mi Drive…», «lee el documento…» o «sube esto a mi Drive».';
+    } else {
+      out.innerHTML = `<span style="color:var(--red)">${esc(d.error || 'no responde')}</span><br>
+        <a href="${esc(st.enable_apis_url || '#')}" target="_blank" rel="noopener">Activar Google Drive API</a> ·
+        <a href="#" id="gg-drive-recheck">Comprobar de nuevo</a>`;
+    }
+  }
   async function showGoogleForm() {
     clearInterval(_googlePoll);
     let st = {};
@@ -3807,6 +3899,7 @@ async function initUnifiedIntegrations() {
     if (st.connected) {
       body = `
         <div style="${box}">Conectado como <b>${esc(st.email || '')}</b>. El correo de Gmail aparece en Email y tus calendarios de Google en Calendario; lo que cambies en RUFFS o en Google se sincroniza en ambos sentidos (el calendario cada 10 minutos y al abrirlo).</div>
+        <div id="gg-drive" style="${box};margin-top:8px;padding:8px 10px;border:1px solid var(--border, rgba(127,127,127,.25));border-radius:8px">${_driveHtml(st)}</div>
         <div class="settings-row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
           <button class="admin-btn-sm" id="gg-sync">Sincronizar calendario ahora</button>
           <button class="admin-btn-sm" id="gg-connect" style="opacity:0.75">Volver a conectar</button>
@@ -3815,10 +3908,11 @@ async function initUnifiedIntegrations() {
         </div>`;
     } else if (!st.has_client) {
       body = `
-        <div style="${box}">Para conectar Gmail y Google Calendar, RUFFS necesita un <b>cliente OAuth</b> de tu propio proyecto de Google Cloud (gratis, se hace una sola vez, ~5 minutos):</div>
+        ${_driveDesktopHtml(st)}
+        <div style="${box};margin-top:10px">Para conectar Gmail, Google Calendar y Google Drive con tu cuenta, RUFFS necesita un <b>cliente OAuth</b> de tu propio proyecto de Google Cloud (gratis, se hace una sola vez, ~5 minutos):</div>
         <ol style="${box};padding-left:18px;margin:6px 0">
           <li>Entra en <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud</a> y crea un proyecto (por ejemplo «RUFFS»).</li>
-          <li>Activa <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a> y <a href="https://console.cloud.google.com/apis/library/caldav.googleapis.com" target="_blank" rel="noopener">CalDAV API</a>.</li>
+          <li><a href="https://console.cloud.google.com/flows/enableapi?apiid=drive.googleapis.com,calendar-json.googleapis.com,caldav.googleapis.com" target="_blank" rel="noopener">Activa las APIs de Drive, Calendar y CalDAV</a> (un solo clic en <b>Habilitar</b>).</li>
           <li>En <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Pantalla de consentimiento (Google Auth Platform)</a>: tipo <b>Externo</b>, nombre «RUFFS» y tu correo. En <b>Público</b>, pulsa <b>Publicar app</b> (si la dejas en «Prueba», Google corta el acceso cada 7 días).</li>
           <li>En <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clientes</a> → <b>Crear cliente</b> → tipo <b>App de escritorio</b> → <b>Descargar JSON</b>.</li>
           <li>Sube ese archivo aquí:</li>
@@ -3828,15 +3922,17 @@ async function initUnifiedIntegrations() {
         <div style="${box};margin-top:6px;opacity:0.65">¿Solo quieres el correo? También puedes añadir una cuenta en Email → Gmail con una <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">contraseña de aplicación</a> (Google ya no acepta la contraseña normal). El calendario de Google solo funciona con esta conexión.</div>`;
     } else {
       body = `
-        <div style="${box}">${st.needs_reconnect ? '<b>Google dejó de dar acceso a RUFFS.</b> ' + esc(st.error || '') + '<br>' : ''}Pulsa el botón: se abrirá tu navegador para elegir la cuenta de Google y aceptar los permisos de <b>Gmail</b> y <b>Calendar</b>. Si Google avisa de que la app no está verificada, es tu propio proyecto: pulsa <i>Configuración avanzada → Ir a RUFFS</i>.</div>
+        <div style="${box}">${st.needs_reconnect ? '<b>Google dejó de dar acceso a RUFFS.</b> ' + esc(st.error || '') + '<br>' : ''}Pulsa el botón: se abrirá tu navegador para elegir la cuenta de Google y aceptar los permisos de <b>Gmail</b>, <b>Calendar</b> y <b>Drive</b> (marca todas las casillas). Si Google avisa de que la app no está verificada, es tu propio proyecto: pulsa <i>Configuración avanzada → Ir a RUFFS</i>.</div>
         <div class="settings-row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
           <button class="admin-btn-sm" id="gg-connect">Conectar con Google</button>
           ${st.needs_reconnect ? '<button class="admin-btn-sm" id="gg-disconnect" style="opacity:0.75;color:var(--red)">Desconectar</button>' : ''}
           <button class="admin-btn-sm" id="gg-client-del" style="opacity:0.6">Cambiar cliente OAuth</button>
           <span id="gg-msg" style="font-size:11px"></span>
-        </div>`;
+        </div>
+        <div style="${box};margin-top:6px;opacity:0.7">¿Primera vez? Antes de conectar, <a href="${esc(st.enable_apis_url || '#')}" target="_blank" rel="noopener">activa las APIs de Drive, Calendar y CalDAV</a> en tu proyecto (un clic en <b>Habilitar</b>).</div>
+        ${_driveDesktopHtml(st)}`;
     }
-    formEl.innerHTML = `<h2 style="font-size:13px;display:flex;align-items:center;gap:6px">${INTG_TYPES.google.icon} Google — Gmail + Calendar</h2>
+    formEl.innerHTML = `<h2 style="font-size:13px;display:flex;align-items:center;gap:6px">${INTG_TYPES.google.icon} Google — Gmail, Calendar y Drive</h2>
       <div class="settings-col">${body}
         <div class="settings-row" style="margin-top:6px"><button class="admin-btn-sm" id="gg-close" style="opacity:0.7">Cerrar</button></div>
       </div>`;
@@ -3858,7 +3954,7 @@ async function initUnifiedIntegrations() {
       await fetch('/api/google/client', { method: 'DELETE', credentials: 'same-origin' });
       showGoogleForm();
     });
-    el('gg-connect')?.addEventListener('click', async () => {
+    const _connect = async () => {
       msg('Abriendo Google…');
       let d = {};
       try { d = await (await fetch('/api/google/open', { method: 'POST', credentials: 'same-origin' })).json(); } catch (_) {}
@@ -3872,14 +3968,25 @@ async function initUnifiedIntegrations() {
         if (Date.now() - startedAt > 10 * 60 * 1000) { clearInterval(_googlePoll); msg('Tiempo agotado: vuelve a pulsar el botón', false); return; }
         try {
           const s2 = await (await fetch('/api/google/status', { credentials: 'same-origin' })).json();
-          if (s2.connected && (!st.connected || s2.email !== st.email || st.needs_reconnect)) {
+          if (s2.connected && (!st.connected || s2.email !== st.email || st.needs_reconnect || (s2.drive && !st.drive))) {
             clearInterval(_googlePoll);
             await renderList(); notifyIntegrationsChanged();
             showGoogleForm();
           }
         } catch (_) {}
       }, 2500);
-    });
+    };
+    el('gg-connect')?.addEventListener('click', _connect);
+    el('gg-drive-add')?.addEventListener('click', _connect);
+    // Drive conectado: comprobar que la API está activada (si no, el botón para activarla).
+    if (st.connected && st.drive) _checkDrive(st);
+    formEl._ggSt = st;
+    if (!formEl._ggRecheck) {
+      formEl._ggRecheck = true;
+      formEl.addEventListener('click', (e) => {
+        if (e.target && e.target.id === 'gg-drive-recheck') { e.preventDefault(); _checkDrive(formEl._ggSt || {}); }
+      });
+    }
     el('gg-sync')?.addEventListener('click', async () => {
       msg('Sincronizando…');
       try {

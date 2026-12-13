@@ -193,10 +193,16 @@ function initializeEventListeners() {
   }
 
   // Scrolling
+  // RUFFS: solo se deja de seguir la respuesta si la persona SUBE. Antes bastaba
+  // con no estar a <80 px del final, y si el texto crecía justo en ese momento
+  // (mientras llega la respuesta) el chat dejaba de bajar solo.
+  let _lastSeenTop = 0;
   el('chat-history').addEventListener('scroll', uiModule.debounce(() => {
     const box = el('chat-history');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-    uiModule.setAutoScroll(atBottom);
+    if (atBottom) uiModule.setAutoScroll(true);
+    else if (box.scrollTop < _lastSeenTop - 4) uiModule.setAutoScroll(false);
+    _lastSeenTop = box.scrollTop;
   }, 100));
   // Close all footer popups immediately on any scroll
   el('chat-history').addEventListener('scroll', () => {
@@ -3909,6 +3915,8 @@ function startOdysseusApp() {
       if (modelPickerWrap) {
         modelPickerWrap.classList.toggle('model-picker-autohide', hidePicker);
       }
+      // RUFFS: lo mismo en <html>, para el CSS (sin :has, que es lento en chats largos)
+      document.documentElement.classList.toggle('model-picker-autohidden', hidePicker);
     };
     window._syncModelPickerAutohide = _syncModelPickerAutohide;
     _syncModelPickerAutohide();

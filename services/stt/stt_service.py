@@ -23,7 +23,7 @@ class STTService:
     """
 
     def __init__(self):
-        self._whisper_model = None  # lazy-init
+        pass
 
     # ── Settings ──
 
@@ -33,7 +33,7 @@ class STTService:
         return {
             "stt_enabled": saved.get("stt_enabled", True),
             "stt_provider": saved.get("stt_provider", "browser"),
-            "stt_model": saved.get("stt_model", "base"),
+            "stt_model": saved.get("stt_model", "auto"),
             "stt_language": saved.get("stt_language", ""),
         }
 
@@ -48,67 +48,46 @@ class STTService:
         if provider == "browser":
             return True  # handled client-side
         if provider == "local":
-            return self._get_whisper() is not None
+            from services.stt import whisper_local as wl
+            return wl.engine_available()
         if provider.startswith("endpoint:"):
             return True  # assume reachable
         return False
 
     # ── Local Whisper ──
+    # RUFFS: Whisper corre en un proceso aparte, con prioridad baja y pocos
+    # hilos (services/stt/whisper_local.py), para no saturar la CPU.
 
     def _get_whisper(self):
-        if self._whisper_model is None:
+        """Compatibilidad: devuelve el gestor de Whisper si se puede usar."""
+        from services.stt import whisper_local as wl
+        if not wl.engine_available():
+            logger.warning("faster-whisper no está instalado")
+            return None
+        if not wl.model_ready(wl.config()["model"]):
             try:
-                from faster_whisper import WhisperModel
-            except ImportError:
-                logger.warning("faster-whisper not installed. Install with: pip install faster-whisper")
-                return None
-            try:
-                settings = self._load_settings()
-                model_size = settings.get("stt_model", "base")
-                # faster-whisper runs on CTranslate2, not torch. torch is only
-                # used (optionally) to detect a CUDA device for acceleration —
-                # if it's missing or unusable we just run on CPU. Keeping this
-                # probe separate (and tolerant of any failure, e.g. a broken
-                # CUDA/torch install that raises OSError on import) means a
-                # torch-less or torch-broken machine still does CPU
-                # transcription instead of failing with a misleading
-                # "faster-whisper not installed" error.
-                try:
-                    import torch
-                    use_cuda = torch.cuda.is_available()
-                except Exception:
-                    use_cuda = False
-                device = "cuda" if use_cuda else "cpu"
-                compute_type = "float16" if device == "cuda" else "int8"
-                self._whisper_model = WhisperModel(model_size, device=device, compute_type=compute_type)
-                logger.info(f"faster-whisper model '{model_size}' loaded on {device}")
-            except Exception as e:
-                logger.error(f"Failed to load whisper model: {e}")
-                return None
-        return self._whisper_model
+                wl.start_download()
+            except Exception:
+                pass
+            return None
+        return wl
 
     def _transcribe_local(self, audio_bytes: bytes, language: str = "") -> Optional[str]:
-        model = self._get_whisper()
-        if not model:
+        from services.stt import whisper_local as wl
+        if self._get_whisper() is None:
             return None
         tmp_path = None
         try:
-            # Write to temp file (faster-whisper needs a file path or file-like)
-            with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
+            # El formato lo detecta PyAV por el contenido (webm, ogg, wav, mp4…).
+            with tempfile.NamedTemporaryFile(suffix=".audio", delete=False) as tmp:
                 tmp.write(audio_bytes)
                 tmp_path = tmp.name
-
-            kwargs = {}
-            if language:
-                kwargs["language"] = language
-
-            segments, info = model.transcribe(tmp_path, **kwargs)
-            text = " ".join(seg.text.strip() for seg in segments)
-
-            logger.info(f"Local STT: {len(text)} chars, lang={info.language}, prob={info.language_probability:.2f}")
+            out = wl.transcribe(tmp_path, language=language or None, timeout=300, wait=120)
+            text = (out.get("text") or "").strip()
+            logger.info(f"Local STT: {len(text)} chars, lang={out.get('language')}, {out.get('seconds')}s")
             return text
         except Exception as e:
-            logger.error(f"Local STT transcription failed: {e}", exc_info=True)
+            logger.error(f"Local STT transcription failed: {e}")
             return None
         finally:
             if tmp_path:
@@ -188,8 +167,11 @@ class STTService:
         }
 
         if provider == "local":
-            whisper = self._get_whisper()
-            stats["model_loaded"] = whisper is not None
+            from services.stt import whisper_local as wl
+            st = wl.status()
+            stats["model"] = st["model"]
+            stats["model_loaded"] = st["ready"]
+            stats["whisper"] = st
         elif provider == "browser":
             stats["model"] = "Browser (Web Speech API)"
         elif provider.startswith("endpoint:"):

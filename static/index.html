@@ -1282,7 +1282,18 @@
       _scrollingToBottom = false;
     }
 
-    container.addEventListener('scroll', update, {passive:true});
+    // RUFFS: update() mide la página (getBoundingClientRect/scrollHeight). Llamado
+    // en cada cambio del chat, mientras llega la respuesta obligaba a recalcular
+    // toda la página muchas veces por segundo: en chats largos, segundos de traba.
+    // Ahora se agrupa: como mucho una vez por cuadro (y cada 150 ms con cambios).
+    let _updRaf = 0, _updTimer = 0, _updLast = 0;
+    function scheduleUpdate(fromScroll) {
+      if (_updRaf || _updTimer) return;
+      const wait = fromScroll ? 0 : Math.max(0, 150 - (performance.now() - _updLast));
+      const run = () => { _updTimer = 0; _updRaf = requestAnimationFrame(() => { _updRaf = 0; _updLast = performance.now(); update(); }); };
+      if (wait) _updTimer = setTimeout(run, wait); else run();
+    }
+    container.addEventListener('scroll', () => scheduleUpdate(true), {passive:true});
     container.addEventListener('wheel', () => { if (_scrollingToBottom) cancelAutoScroll(); }, {passive:true});
     container.addEventListener('touchstart', () => { if (_scrollingToBottom) cancelAutoScroll(); }, {passive:true});
 
@@ -1301,7 +1312,7 @@
       _scrollTimeout = setTimeout(() => { if (_scrollingToBottom) { container.scrollTop = target; _scrollingToBottom = false; } }, 1500);
     });
     new ResizeObserver(reposition).observe(chatBar);
-    new MutationObserver(update).observe(container, {childList:true, subtree:true});
+    new MutationObserver(() => scheduleUpdate(false)).observe(container, {childList:true, subtree:true});
     window.addEventListener('resize', reposition);
     update();
   })();
@@ -1658,9 +1669,12 @@
     <div id="set-sttModelRow" style="display:flex;align-items:center;gap:0.75rem;margin-top:10px;">
       <label class="settings-label">Model</label>
       <select id="set-sttModelSelect" class="settings-select">
-        <option value="base">Base</option>
-        <option value="small">Small</option>
-        <option value="medium">Medium</option>
+        <option value="auto">Automático (recomendado)</option>
+        <option value="tiny">Tiny — 75 MB, el más rápido</option>
+        <option value="base">Base — 145 MB, rápido</option>
+        <option value="small">Small — 480 MB, muy buen español</option>
+        <option value="medium">Medium — 1,5 GB, más preciso y lento</option>
+        <option value="large-v3-turbo">Large v3 Turbo — 1,6 GB, el mejor (PC potente)</option>
       </select>
       <input id="set-sttModelInput" type="text" style="display:none;">
     </div>
@@ -1674,6 +1688,35 @@
     <div id="set-sttVoskRow" style="display:none;margin-top:10px;font-size:12px;line-height:1.45;opacity:0.85;">
       <span id="set-sttVoskStatus"></span>
       <button type="button" class="admin-btn-sm" id="set-sttVoskDownload" style="display:none;margin-left:6px;">Descargar voz local</button>
+    </div>
+
+    <!-- RUFFS: Whisper local (transcripción gratis en este PC, cuidando la CPU) -->
+    <div id="set-sttWhisperWrap" style="display:none;margin-top:12px;padding-top:8px;border-top:1px solid color-mix(in srgb, var(--fg) 10%, transparent);">
+      <div style="font-weight:500;font-size:13px;">Whisper local (gratis, en este PC)</div>
+      <div style="font-size:11px;opacity:0.6;margin-bottom:6px;">Transcribe el dictado, las notas de voz y los audios o videos que adjuntes. Corre aparte, con prioridad baja, para que el PC siga fluido.</div>
+      <div id="set-sttRefineRow" style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;">
+        <div>
+          <div style="font-size:12.5px;">Corregir el dictado con Whisper</div>
+          <div style="font-size:11px;opacity:0.6;">Mientras hablas ves el texto en vivo; al terminar, Whisper lo vuelve a escuchar y lo corrige (tildes, signos, palabras).</div>
+        </div>
+        <label class="admin-switch"><input type="checkbox" id="set-sttRefineToggle" checked><span class="admin-slider"></span></label>
+      </div>
+      <div style="display:flex;align-items:center;gap:0.75rem;margin-top:8px;">
+        <label class="settings-label">Uso de CPU</label>
+        <select id="set-sttCpuSelect" class="settings-select">
+          <option value="bajo">Bajo — 2 núcleos, ahorra batería</option>
+          <option value="equilibrado">Equilibrado (recomendado)</option>
+          <option value="alto">Alto — más rápido y preciso</option>
+        </select>
+      </div>
+      <div id="set-sttWhisperModelRow" style="display:flex;align-items:center;gap:0.75rem;margin-top:8px;">
+        <label class="settings-label">Modelo Whisper</label>
+        <select id="set-sttWhisperModelSelect" class="settings-select"></select>
+      </div>
+      <div style="margin-top:8px;font-size:12px;line-height:1.45;opacity:0.85;">
+        <span id="set-sttWhisperStatus"></span>
+        <button type="button" class="admin-btn-sm" id="set-sttWhisperDownload" style="display:none;margin-left:6px;">Descargar modelo</button>
+      </div>
     </div>
 
     <!-- RUFFS: enviar solo al dejar de hablar -->

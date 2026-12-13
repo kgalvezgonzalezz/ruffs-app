@@ -1396,8 +1396,9 @@ async def _startup_event():
         logger.warning(f"RUFFS: catálogo de MCP omitido: {e}")
     # RUFFS: voz gratuita (dictado + lectura) para quien nunca eligió proveedor.
     try:
-        from src.ruffs_bootstrap import enable_free_voice_once
+        from src.ruffs_bootstrap import enable_free_voice_once, whisper_auto_model_once
         enable_free_voice_once()
+        whisper_auto_model_once()
     except Exception as e:
         logger.warning(f"RUFFS: activación de voz gratuita omitida: {e}")
     # Wipe any leftover incognito sessions from previous process — they're
