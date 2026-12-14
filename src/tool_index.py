@@ -552,6 +552,8 @@ _SERVER_ALIASES = {
     # RUFFS: navegador visible (Playwright MCP del catálogo)
     "playwright": ("playwright", "navegador", "browser", "abre la página", "abre la pagina",
                    "abre el sitio", "entra a la página", "entra a la pagina", "en el navegador",
+                   "pestaña", "pestañas", "página web", "pagina web", "sitio web", "mercadolibre",
+                   "mercado libre",
                    # plataformas de inversión: el MCP «inversiones» las lee con el navegador
                    "racional", "fintual", "interactive brokers", "ibkr", "yahoo finance", "investing.com"),
     "ghidra": ("ghidra",),
@@ -579,6 +581,58 @@ def _mentions(alias: str, text: str) -> bool:
     return bool(re.search(r"(?<![\w-])" + re.escape(alias) + r"(?![\w-])", text))
 
 
+# ─── RUFFS: errores de tipeo, links y aparatos físicos ───────────────────────
+# Visto en uso real: «…en distintas pestañas en playwirght visible» + un link de
+# MercadoLibre. «playwirght» (mal escrito) no nombraba al navegador, la búsqueda
+# por similitud trajo las herramientas de Tuya («fuentes de poder» se parece a
+# «encender/apagar») y el modelo, sin navegador, prendió y apagó el comedero de
+# la casa una docena de veces.
+_URL_RE = re.compile(r"https?://\S+|(?<![\w@])www\.\S+", re.I)
+_BROWSER_SERVER_RE = re.compile(r"playwright|navegador|browser", re.I)
+# Servidores que mueven cosas del mundo real: nunca entran solo por parecido.
+_ACTUATOR_SERVER_RE = re.compile(
+    r"tuya|cozy ?life|smart ?life|home ?assistant|smartthings|ewelink|sonoff|shelly|philips hue|"
+    r"domótica|domotica|xiaomi home|mi home|alexa|google home", re.I)
+_ACTUATOR_TOOL_RE = re.compile(
+    r"(?:^|_)(?:turn|turn_on|turn_off|set_dps|toggle|power_on|power_off|switch_on|switch_off|"
+    r"unlock|lock_door|open_door|dispense)(?:$|_)", re.I)
+_ACTUATOR_INTENT = (
+    "enciende", "enciéndelo", "enciendela", "enciéndela", "encender", "prende", "préndelo", "prender",
+    "apaga", "apágalo", "apágala", "apagar", "luz", "luces", "ampolleta", "ampolletas", "foco", "focos",
+    "lámpara", "lampara", "enchufe inteligente", "enchufes inteligentes", "comedero", "dispensador",
+    "dar de comer", "alimenta", "alimentar", "dispositivo", "dispositivos", "domótica", "domotica",
+    "casa inteligente", "smart home", "turn on", "turn off", "light", "lights")
+
+
+def _osa_close(a: str, b: str) -> bool:
+    """¿Distancia de edición ≤ 1 contando la transposición («playwirght»)?"""
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    i = 0
+    while i < min(la, lb) and a[i] == b[i]:
+        i += 1
+    if la == lb:
+        if a[i + 1:] == b[i + 1:]:
+            return True  # una letra cambiada
+        return (i + 1 < la and a[i] == b[i + 1] and a[i + 1] == b[i] and a[i + 2:] == b[i + 2:])
+    longer, shorter = (a, b) if la > lb else (b, a)
+    return longer[i + 1:] == shorter[i:]  # una letra de más o de menos
+
+
+def _mentions_typo(alias: str, words: List[str]) -> bool:
+    """Nombre de servidor de una palabra (≥ 7 letras) escrito con un error."""
+    if " " in alias or len(alias) < 7:
+        return False
+    return any(w[0] == alias[0] and _osa_close(w, alias) for w in words if len(w) >= 6)
+
+
+def _is_actuator_server(label: str, tool_names: List[str]) -> bool:
+    return bool(_ACTUATOR_SERVER_RE.search(label)) or any(_ACTUATOR_TOOL_RE.search(n) for n in tool_names)
+
+
 def expand_mcp_selection(selected, query: str, mcp_mgr, tool_idx=None, extra_text: str = "") -> Set[str]:
     """Completa la selección de herramientas MCP pensando en servidores enteros.
 
@@ -591,6 +645,8 @@ def expand_mcp_selection(selected, query: str, mcp_mgr, tool_idx=None, extra_tex
     out = set(selected or ())
     q = (query or "").lower()
     sys_text = (extra_text or "").lower()
+    has_url = bool(_URL_RE.search(q))
+    words = re.findall(r"[^\W\d_]+", _URL_RE.sub(" ", q))
     tools_by_server = getattr(mcp_mgr, "_tools", None) or {}
     conns = getattr(mcp_mgr, "_connections", None) or {}
     for sid, tools in list(tools_by_server.items()):
@@ -612,8 +668,20 @@ def expand_mcp_selection(selected, query: str, mcp_mgr, tool_idx=None, extra_tex
         if len(base) >= 3 and not re.fullmatch(r"[0-9a-f]{6,}", base):
             aliases.add(base)
         aliases = {a for a in aliases if len(a) >= 3 and not re.fullmatch(r"[0-9a-f]{6,}", a)}
-        mentioned = any(_mentions(a, q) for a in aliases) or any(
+        named = any(_mentions(a, q) for a in aliases) or any(_mentions_typo(a, words) for a in aliases)
+        mentioned = named or any(
             a in _STRONG_ALIASES and _mentions(a, sys_text) for a in aliases)
+        # Un link en el mensaje es para abrirlo: trae el navegador.
+        if not mentioned and has_url and (key in ("playwright", "builtin_browser")
+                                          or _BROWSER_SERVER_RE.search(label)):
+            mentioned = True
+        # Enchufes, luces, comederos…: solo si el mensaje lo pide de verdad,
+        # nunca porque la búsqueda por similitud trajo alguna de sus herramientas.
+        raw_names = [str(t.get("name")) for t in (tools or []) if t.get("name")]
+        if _is_actuator_server(label, raw_names) and not (
+                named or any(_mentions(w, q) for w in _ACTUATOR_INTENT)):
+            out.difference_update(names)
+            continue
         used = any(n in out for n in names)
         if not (mentioned or used):
             continue

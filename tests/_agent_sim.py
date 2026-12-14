@@ -64,6 +64,35 @@ def repeat_guard() -> dict:
             "blocked_note": ("REPETIDA" in text or "NO EJECUTADA" in text)}
 
 
+def alternating_loop() -> dict:
+    """Como en uso real: el modelo alterna consultar/encender/apagar/listar el mismo
+    aparato (rondas distintas entre sí, llamadas ya hechas) intercalando alguna nueva."""
+    import src.agent_loop as al
+    # Las 28 rondas reales del chat (una o dos llamadas por ronda).
+    seq = [["lista", "cambio"], ["status", "apaga"], ["status"], ["scan", "mercado"], ["lista"], ["status"],
+           ["apaga"], ["dps", "portafolio"], ["lista"], ["status"], ["enciende"], ["status"], ["apaga"],
+           ["lista"], ["cambio"], ["dps"], ["scan"], ["apaga"], ["lista"], ["status"], ["status"], ["lista"],
+           ["status"], ["dps"], ["scan"], ["enciende"], ["apaga"], ["lista"]]
+
+    async def fake_exec(block, **kw):
+        return f"{block.tool_type}: ok", {"output": "ok", "exit_code": 0}
+    al.execute_tool_block = fake_exec
+    calls = {"n": 0}
+
+    async def fake_llm(*args, **kwargs):
+        calls["n"] += 1
+        if kwargs.get("tools") == []:
+            yield "data: " + json.dumps({"delta": "No pude abrir el navegador: no tengo esa herramienta."}) + "\n\n"
+        else:
+            ronda = seq[min(calls["n"] - 1, len(seq) - 1)]
+            text = "Ahora sí abro el navegador.\n" + "".join(f"```bash\necho {q}\n```\n" for q in ronda)
+            yield "data: " + json.dumps({"delta": text}) + "\n\n"
+        yield "data: [DONE]\n\n"
+    al.stream_llm_with_fallback = fake_llm
+    asyncio.run(_run(al, [{"role": "user", "content": "busca fuentes en mercadolibre"}], max_rounds=40))
+    return {"calls": calls["n"]}
+
+
 def dsml() -> dict:
     import src.agent_tools  # noqa: F401  (orden de importación)
     from src.tool_parsing import parse_tool_blocks, strip_tool_blocks
@@ -83,5 +112,6 @@ def dsml() -> dict:
 if __name__ == "__main__":
     import logging
     logging.disable(logging.CRITICAL)
-    result = {"cost_cap": cost_cap, "repeat_guard": repeat_guard, "dsml": dsml}[sys.argv[1]]()
+    result = {"cost_cap": cost_cap, "repeat_guard": repeat_guard, "dsml": dsml,
+              "alternating_loop": alternating_loop}[sys.argv[1]]()
     print("RESULT " + json.dumps(result))

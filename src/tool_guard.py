@@ -47,11 +47,33 @@ def _base_name(tool: str) -> str:
     return tool.split("__", 2)[-1] if tool.startswith("mcp__") else tool
 
 
+# Primeras palabras que indican acción: «set_status» no es una consulta.
+_ACTION_VERBS = {
+    "set", "update", "create", "delete", "remove", "send", "write", "edit", "add", "post", "put", "run",
+    "start", "stop", "turn", "toggle", "move", "click", "type", "press", "open", "close", "save", "upload",
+    "apply", "reset", "enable", "disable", "mark", "clear", "kill", "restart", "install", "execute",
+}
+_READ_ONLY_PREFIXES_EXTRA = ("scan_",)
+
+
+def _read_only_name(name: str) -> bool:
+    if name in _ACTION_EXACT:
+        return False
+    return (name in _READ_ONLY_EXACT or name.startswith(_READ_ONLY_PREFIXES)
+            or name.startswith(_READ_ONLY_PREFIXES_EXTRA))
+
+
 def is_read_only(tool: str) -> bool:
     name = _base_name(tool).lower()
     if name in _ACTION_EXACT:
         return False
-    return name in _READ_ONLY_EXACT or name.startswith(_READ_ONLY_PREFIXES)
+    if _read_only_name(name):
+        return True
+    # RUFFS: muchos MCP anteponen su nombre («tuya_status», «tuya_list_devices»,
+    # «browser_snapshot»). Visto en uso real: no se reconocían como consultas y el
+    # modelo las repitió una docena de veces.
+    head, _, rest = name.partition("_")
+    return bool(rest) and head not in _ACTION_VERBS and _read_only_name(rest)
 
 
 def _normalize_args(content: str) -> str:

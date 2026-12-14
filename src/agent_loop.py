@@ -1819,6 +1819,7 @@ async def stream_agent_loop(
     # all 20 rounds, looks like the chat "died". Track recent call
     # signatures + consecutive no-text tool rounds to bail early.
     _recent_call_sigs = collections.deque(maxlen=6)
+    _seen_call_sigs: collections.Counter = collections.Counter()  # RUFFS: llamadas exactas ya hechas en el turno
     _stuck_rounds = 0
     _tool_type_counts: collections.Counter = collections.Counter()
     _sig_counts: collections.Counter = collections.Counter()  # RUFFS: repeticiones identicas
@@ -2308,7 +2309,20 @@ async def stream_agent_loop(
             f"{b.tool_type}:{hashlib.sha1((b.content or '').strip().encode('utf-8', 'replace')).hexdigest()[:16]}"
             for b in tool_blocks
         ))
-        _is_repeat = _sig in _recent_call_sigs
+        # RUFFS: además de la ronda entera, cada llamada por separado. Visto en uso
+        # real: el modelo alternaba status → encender → apagar → listar sobre el
+        # mismo aparato (rondas distintas entre sí, llamadas todas ya hechas) y
+        # el detector nunca saltaba: 28 rondas.
+        _call_sigs = {
+            f"{b.tool_type}:{hashlib.sha1((b.content or '').strip().encode('utf-8', 'replace')).hexdigest()[:16]}"
+            for b in tool_blocks
+        }
+        # Cuenta como repetida si TODAS sus llamadas ya se hicieron antes y alguna
+        # va al menos por la tercera vez (una segunda lectura tras un cambio es normal).
+        _is_repeat = _sig in _recent_call_sigs or bool(
+            _call_sigs and all(_seen_call_sigs[c] >= 1 for c in _call_sigs)
+            and any(_seen_call_sigs[c] >= 2 for c in _call_sigs))
+        _seen_call_sigs.update(_call_sigs)
         _recent_call_sigs.append(_sig)
         for _b in tool_blocks:
             _tool_type_counts[_b.tool_type] += 1
@@ -2324,8 +2338,12 @@ async def stream_agent_loop(
         # el guard por repetidas, no avanza.
         if (_is_repeat and len(_real_text) < 400) or _tool_guard.round_all_blocked():
             _stuck_rounds += 1
-        else:
+        elif len(_real_text) >= 400:
             _stuck_rounds = 0
+        else:
+            # RUFFS: una llamada nueva suelta entre repeticiones no borra la racha
+            # (el modelo intercalaba una distinta y el contador volvía a cero).
+            _stuck_rounds = max(0, _stuck_rounds - 1)
         _sig_counts[_sig] = _sig_counts.get(_sig, 0) + 1
         # RUFFS: antes esto disparaba con 15 llamadas del MISMO TIPO, y en
         # trabajo real de RE (grep -> leer -> grep) python/bash superan 15
