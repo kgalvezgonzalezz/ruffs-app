@@ -170,6 +170,10 @@ DEFAULT_SETTINGS = {
     "reminder_llm_synthesis": False,
     "reminder_ntfy_topic": "Reminders",
     "reminder_email_to": "",
+    # Alertas de inversión: canal por defecto ("ruffs" | "correo" | "ambos") y
+    # correo de destino (vacío = el de la cuenta de correo de RUFFS).
+    "invest_alert_channel": "ruffs",
+    "invest_alert_email": "",
     # Email triage scanner rules. Running/paused state and schedule live in
     # Tasks via the built-in `check_email_urgency` task.
     "urgent_email_prompt": (

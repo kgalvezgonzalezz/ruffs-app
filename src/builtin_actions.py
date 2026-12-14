@@ -2001,7 +2001,14 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
         return str(e), False
 
 
+async def action_check_investment_alerts(owner: str, **kwargs) -> Tuple[str, bool]:
+    """RUFFS: revisa las alertas de precio del MCP «Inversiones» y avisa."""
+    from src.investment_alerts import action_check_investment_alerts as _check
+    return await _check(owner, **kwargs)
+
+
 BUILTIN_ACTIONS = {
+    "check_investment_alerts": action_check_investment_alerts,
     "tidy_sessions": action_tidy_sessions,
     "tidy_documents": action_tidy_documents,
     "consolidate_memory": action_consolidate_memory,
@@ -2025,6 +2032,7 @@ BUILTIN_ACTIONS = {
 
 # Descriptions for the UI/API
 BUILTIN_ACTION_INFO = {
+    "check_investment_alerts": "Revisa cada 15 min tus alertas de precio (crea alertas pidiéndoselo a RUFFS: «avísame si VOO baja 5 %») y te avisa con una notificación de RUFFS o un correo. Sin alertas no hace nada.",
     "tidy_sessions": "Clean up empty chat sessions and auto-sort into folders",
     "tidy_documents": "Remove junk/empty documents",
     "consolidate_memory": "Remove duplicate memories",

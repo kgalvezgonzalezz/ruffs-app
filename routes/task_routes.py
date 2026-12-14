@@ -427,6 +427,40 @@ def setup_task_routes(task_scheduler) -> APIRouter:
         notes = task_scheduler.pop_notifications(owner=user)
         return {"notifications": notes}
 
+    # ── RUFFS: alertas de inversión (las crea el agente con el MCP «Inversiones») ──
+    @router.get("/investment-alerts")
+    async def list_investment_alerts(request: Request):
+        if not _owner(request):
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        import asyncio as _asyncio
+        from src.investment_alerts import alerts_module, channel_setting
+        al = alerts_module()
+        items = await _asyncio.to_thread(al.list_alerts)
+        return {"alerts": items, "default_channel": channel_setting()}
+
+    @router.delete("/investment-alerts/{alert_id}")
+    async def delete_investment_alert(request: Request, alert_id: str):
+        if not _owner(request):
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        from src.investment_alerts import alerts_module
+        n = alerts_module().delete_alert(alert_id)
+        if not n:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        return {"ok": True}
+
+    @router.post("/investment-alerts/test")
+    async def test_investment_alert(request: Request):
+        user = _owner(request)
+        if not user:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        import asyncio as _asyncio
+        from src.investment_alerts import send_test
+        return await _asyncio.to_thread(send_test, user, (body or {}).get("channel"), (body or {}).get("email"))
+
     @router.post("/{task_id}/clear-cache")
     async def clear_task_cache(request: Request, task_id: str):
         """Clear derived cache for one built-in task."""

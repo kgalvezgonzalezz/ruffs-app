@@ -111,6 +111,8 @@ Para cada plataforma que el usuario usará:
 | «Tengo 500 mil, ¿en qué invierto?» | preguntar perfil/plazo/plataforma | pasos 2 → 7 |
 | «Compré 3 VOO a 640» | — | `manage_portfolio("upsert", ...)` |
 | «¿Cómo van tus recomendaciones?» | — | `review_recommendations()` |
+| «Avísame si VOO baja 5 %» | — | `manage_alerts("add", {"ticker": "VOO", "tipo": "baja_pct", "valor": 5})` |
+| «¿Qué alertas tengo?» | — | `manage_alerts("list")` |
 | «Compra esto por mí» | — | Negarte con amabilidad y darle el paso a paso para que lo haga él |
 
 ## Estilo de respuesta

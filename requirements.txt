@@ -72,3 +72,6 @@ pytest-asyncio
 playwright>=1.40.0
 # Certificados para HTTPS (actualizaciones, descargas de MCP): ver src/https.py
 certifi
+
+# RUFFS: navegador en vivo (CDP con Chrome/Edge)
+websockets>=12

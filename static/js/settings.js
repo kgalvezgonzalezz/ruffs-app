@@ -2481,7 +2481,94 @@ function initAll() {
   initEmailSettings();
   initEmailAccountsSettings();
   initReminderSettings();
+  initInvestAlertSettings();
   initUnifiedIntegrations();
+}
+
+// RUFFS: avisos de inversión (canal por defecto, correo y lista de alertas).
+async function initInvestAlertSettings() {
+  const chSel = el('set-invest-alert-channel');
+  if (!chSel || chSel.dataset.wired) return;
+  chSel.dataset.wired = '1';
+  const emailRow = el('set-invest-alert-email-row');
+  const emailIn = el('set-invest-alert-email');
+  const listEl = el('set-invest-alert-list');
+  const testBtn = el('set-invest-alert-test-btn');
+  const testMsg = el('set-invest-alert-test-msg');
+  const save = (patch) => fetch('/api/auth/settings', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
+  }).catch(e => console.warn('Failed to save investment alert settings', e));
+  const syncRows = () => { if (emailRow) emailRow.style.display = chSel.value === 'ruffs' ? 'none' : ''; };
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const CH = { ruffs: 'notificación', correo: 'correo', ambos: 'notificación y correo', auto: 'canal de Ajustes' };
+  const ST = { activa: 'activa', pausada: 'pausada', disparada: 'ya avisó' };
+
+  async function loadList() {
+    if (!listEl) return;
+    try {
+      const res = await fetch('/api/tasks/investment-alerts', { credentials: 'same-origin' });
+      if (!res.ok) { listEl.textContent = ''; return; }
+      const data = await res.json();
+      const items = data.alerts || [];
+      if (!items.length) { listEl.innerHTML = '<span style="opacity:0.6">Aún no tienes alertas.</span>'; return; }
+      listEl.innerHTML = items.map(a => `
+        <div class="settings-row" style="gap:6px;align-items:center;">
+          <span style="flex:1;${a.status === 'activa' ? '' : 'opacity:0.55;'}">${esc(a.description)}
+            <span style="opacity:0.6">· ${esc(CH[a.channel] || a.channel)} · ${esc(ST[a.status] || a.status)}</span></span>
+          <button class="admin-btn-add" data-del-alert="${esc(a.id)}" title="Borrar alerta">Borrar</button>
+        </div>`).join('');
+      listEl.querySelectorAll('[data-del-alert]').forEach(btn => btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        await fetch('/api/tasks/investment-alerts/' + encodeURIComponent(btn.dataset.delAlert),
+          { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
+        loadList();
+      }));
+    } catch (_) { listEl.textContent = ''; }
+  }
+
+  try {
+    const res = await fetch('/api/auth/settings', { credentials: 'same-origin' });
+    const s = await res.json();
+    chSel.value = ['ruffs', 'correo', 'ambos'].includes(s.invest_alert_channel) ? s.invest_alert_channel : 'ruffs';
+    if (emailIn) emailIn.value = s.invest_alert_email || '';
+  } catch (_) {}
+  syncRows();
+  loadList();
+  const card = el('set-invest-alerts-card');
+  const panel = card && card.closest('[data-settings-panel]');
+  if (panel) new MutationObserver(() => { if (!panel.classList.contains('hidden')) loadList(); })
+    .observe(panel, { attributes: true, attributeFilter: ['class'] });
+
+  chSel.addEventListener('change', () => { syncRows(); save({ invest_alert_channel: chSel.value }); });
+  if (emailIn) {
+    let t;
+    emailIn.addEventListener('input', () => {
+      clearTimeout(t);
+      t = setTimeout(() => save({ invest_alert_email: emailIn.value.trim() }), 600);
+    });
+  }
+  if (testBtn) testBtn.addEventListener('click', async () => {
+    testBtn.disabled = true;
+    if (testMsg) { testMsg.textContent = 'Enviando…'; testMsg.style.color = ''; }
+    try {
+      const res = await fetch('/api/tasks/investment-alerts/test', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel: chSel.value, email: emailIn ? emailIn.value.trim() : '' }),
+      });
+      const r = await res.json();
+      if (testMsg) {
+        testMsg.textContent = r.ok ? `✓ Enviado: ${r.detail}` : `No se pudo: ${r.detail || 'error'}`;
+        testMsg.style.color = r.ok ? 'var(--green, #3a3)' : 'var(--red)';
+      }
+      if (r.ok && chSel.value !== 'correo' && window.tasksModule) {
+        // Muestra la notificación ya, sin esperar el sondeo de 30 s.
+        try { await window.tasksModule.pollNow?.(); } catch (_) {}
+      }
+    } catch (e) {
+      if (testMsg) { testMsg.textContent = 'No se pudo enviar el aviso de prueba.'; testMsg.style.color = 'var(--red)'; }
+    } finally { testBtn.disabled = false; }
+  });
 }
 
 function notifyIntegrationsChanged() {

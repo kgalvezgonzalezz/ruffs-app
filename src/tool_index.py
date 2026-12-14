@@ -570,7 +570,11 @@ _SERVER_ALIASES = {
                     "etf", "etfs", "fondo mutuo", "fondos mutuos", "portafolio", "cartera de inversión",
                     "bolsa de valores", "broker", "racional", "fintual", "interactive brokers", "ibkr",
                     "dividendo", "dividendos", "stop loss", "stop-loss", "ticker", "tickers", "rsi",
-                    "tipo de cambio", "investment", "investments", "portfolio", "stocks"),
+                    "tipo de cambio", "investment", "investments", "portfolio", "stocks",
+                    # alertas de precio (manage_alerts)
+                    "acción", "accion", "alerta de precio", "alertas de precio", "alerta de inversión",
+                    "alertas de inversión", "alerta de inversion", "alertas de inversion", "cotización",
+                    "cotizacion", "bitcoin", "cripto", "criptomoneda", "price alert"),
 }
 # Alias tan inequívocos que basta verlos en el prompt de sistema (p. ej. la
 # persona «Computer Ruffs») para incluir el servidor.

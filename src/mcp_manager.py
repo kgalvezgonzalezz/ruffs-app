@@ -106,6 +106,14 @@ class McpManager:
         """Connect to an MCP server via stdio or SSE transport."""
         if transport == "stdio":
             command, args = _expand_placeholders(command, args)
+            # RUFFS: el MCP de Playwright usa el navegador de RUFFS (el del panel
+            # «Navegador»), así lo que hace el agente se ve y se controla desde RUFFS.
+            try:
+                from src import browser_live
+                if browser_live.is_playwright_mcp(command, args):
+                    args = browser_live.rewrite_playwright_args(server_id, list(args or []))
+            except Exception:
+                logger.debug("browser_live: no se pudo enlazar Playwright", exc_info=True)
         # Deduplication: reject if same command+args already connected under another ID
         # This prevents okppt and other servers from registering twice.
         if server_id in self._connected_ids:
@@ -420,6 +428,16 @@ class McpManager:
         session = self._sessions.get(server_id)
         if not session:
             return {"error": f"MCP server not connected: {server_id}", "exit_code": 1}
+
+        # RUFFS: el navegador del agente es el de RUFFS; ábrelo si no lo está.
+        try:
+            from src import browser_live
+            if browser_live.is_live_server(server_id):
+                st = await browser_live.ensure_running()
+                if not st.get("ok"):
+                    return {"error": st.get("error") or "No pude abrir el navegador", "exit_code": 1}
+        except Exception:
+            logger.debug("browser_live.ensure_running falló", exc_info=True)
 
         try:
             result = await self._do_call(session, tool_name, arguments)

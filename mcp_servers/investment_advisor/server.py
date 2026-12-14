@@ -293,5 +293,59 @@ def review_recommendations(limit: int = 5) -> dict[str, Any]:
         return _err(e)
 
 
+@mcp.tool()
+def manage_alerts(action: str, alert_data: Optional[Union[dict, str]] = None) -> dict[str, Any]:
+    """Alertas de precio: RUFFS revisa cada 15 min y avisa con una notificación de RUFFS y/o un correo.
+
+    action:
+      "add"    → alert_data: {"ticker": "VOO", "tipo": "baja_pct", "valor": 5, "canal": "auto",
+                 "correo": "opcional", "repetir": false, "nota": "opcional"}.
+                 tipo: precio_mayor (llega a «valor» o más) · precio_menor (baja a «valor» o menos) ·
+                 baja_pct (cae «valor» % desde el precio de hoy; o desde "precio_referencia") ·
+                 sube_pct (sube «valor» %) · movimiento_dia (se mueve «valor» % o más en el día).
+                 canal: "ruffs" (notificación en RUFFS), "correo", "ambos" o "auto" (el que el usuario
+                 eligió en Ajustes → Avisos de inversión). Usa "auto" salvo que el usuario pida uno.
+                 Si pide correo y no da dirección, deja "correo" vacío: se usa la de Ajustes.
+                 Precios en la moneda del activo (VOO en USD, SQM-B.SN en CLP).
+      "list"   → todas las alertas con su estado (activa, pausada, disparada).
+      "check"  → cómo van ahora (precio actual y si se cumple), sin avisar ni cambiar nada.
+      "delete" → alert_data: {"id": "..."} o {"ticker": "VOO"} (borra todas las de ese ticker).
+      "pause" / "resume" → alert_data: {"id": "..."}.
+
+    Ejemplos: «avísame si VOO baja 5 %» → add baja_pct 5. «avísame por correo si AAPL pasa los 250» →
+    add precio_mayor 250, canal correo. Confirma al usuario la alerta creada con su descripción."""
+    try:
+        try:
+            from . import alerts as al
+        except ImportError:
+            import alerts as al  # type: ignore
+        act = (action or "").strip().lower()
+        data = _jsonish(alert_data) or {}
+        if isinstance(data, str):
+            data = {"id": data}
+        if act in ("add", "create", "crear", "agregar", "nueva"):
+            a = al.add_alert(data)
+            return {"ok": True, "alert": a, "delivery": "RUFFS revisa cada 15 minutos y avisa por el canal elegido."}
+        if act in ("list", "get", "listar", "ver"):
+            items = al.list_alerts()
+            return {"ok": True, "alerts": items, "note": None if items else "No hay alertas."}
+        if act in ("check", "revisar", "estado"):
+            r = al.check_alerts(dry_run=True)
+            return {"ok": True, "checked": r["checked"], "alerts": r["status"],
+                    "would_fire": [f["message"] for f in r["fired"]], "errors": r["errors"]}
+        if act in ("delete", "remove", "borrar", "eliminar"):
+            n = al.delete_alert(data.get("id"), data.get("ticker"))
+            return {"ok": True, "deleted": n}
+        if act in ("pause", "pausar"):
+            al.set_status(data.get("id"), "pausada")
+            return {"ok": True, "paused": data.get("id")}
+        if act in ("resume", "reanudar", "activar"):
+            al.set_status(data.get("id"), "activa")
+            return {"ok": True, "resumed": data.get("id")}
+        raise ValueError("action debe ser add, list, check, delete, pause o resume.")
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
 if __name__ == "__main__":
     mcp.run()

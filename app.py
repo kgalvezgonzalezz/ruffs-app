@@ -1216,6 +1216,10 @@ app.include_router(setup_contacts_routes())
 from companion import setup_companion_routes
 app.include_router(setup_companion_routes())
 
+# RUFFS: panel «Navegador» (el navegador del agente, en vivo)
+from routes.browser_live_routes import setup_browser_live_routes
+app.include_router(setup_browser_live_routes())
+
 # ========= ROUTES (kept in app.py) =========
 
 def _serve_html_with_nonce(request: Request, file_path: str) -> HTMLResponse:

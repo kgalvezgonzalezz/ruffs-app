@@ -898,6 +898,19 @@ function initializeEventListeners() {
     });
   }
 
+  // RUFFS: Navegador en vivo (el navegador del agente, dentro de RUFFS)
+  const toolBrowserBtn = el('tool-browser-btn');
+  if (toolBrowserBtn) {
+    toolBrowserBtn.addEventListener('click', async () => {
+      try {
+        const m = await import('./js/browserLive.js');
+        m.toggleBrowser();
+      } catch (err) {
+        console.error('Navegador no disponible:', err);
+      }
+    });
+  }
+
   // Tasks tool button
   const toolTasksBtn = el('tool-tasks-btn');
   if (toolTasksBtn) {
@@ -2428,6 +2441,7 @@ function initializeEventListeners() {
     'tool-cookbook':       '#tool-cookbook-btn',
     'tool-research':       '#tool-research-btn',
     'tool-gallery':        '#tool-gallery-btn',
+    'tool-browser':        '#tool-browser-btn',
     'tool-library':        '#tool-library-btn',
     'tool-memory':         '#tool-memory-btn',
     'tool-notes':          '#tool-notes-btn',
@@ -3447,6 +3461,7 @@ function startOdysseusApp() {
     'rail-cookbook':   'tool-cookbook-btn',
     'rail-archive':   'tool-library-btn',
     'rail-gallery':   'tool-gallery-btn',
+    'rail-browser':   'tool-browser-btn',
     'rail-tasks':     'tool-tasks-btn',
     'rail-calendar':  'tool-calendar-btn',
     'rail-notes':     'tool-notes-btn',

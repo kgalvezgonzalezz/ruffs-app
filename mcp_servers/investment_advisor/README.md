@@ -36,6 +36,7 @@ investment_advisor/
 | `calculate_allocation_plan(total_budget, currency, risk_profile, candidate_tickers, allow_fractional=True, platform=None, max_weight_pct=None)` | Monto y unidades exactas por activo, sin pasarse del presupuesto, con stop-loss y objetivo. |
 | `generate_investment_report(report_title, user_goal, allocation_plan_json, market_thesis, output_format="markdown")` | Reporte ejecutivo guardado en `reports/` y devuelto al agente. |
 | `review_recommendations(limit=5)` | *(nueva)* Revisa planes anteriores contra los precios de hoy y si se tocó el stop-loss o el objetivo. |
+| `manage_alerts(action, alert_data=None)` | *(nueva)* Alertas de precio: `add`, `list`, `check`, `delete`, `pause`, `resume`. Tipos `precio_mayor`, `precio_menor`, `baja_pct`, `sube_pct`, `movimiento_dia`; canal `ruffs`, `correo`, `ambos` o `auto`. Dentro de RUFFS, la tarea «Alertas de inversión» las revisa cada 15 min y avisa; fuera de RUFFS solo se guardan y se consultan con `check`. |
 
 ## Mejoras respecto de la especificación original
 

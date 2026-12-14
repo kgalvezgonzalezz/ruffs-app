@@ -212,6 +212,8 @@ HOUSEKEEPING_DEFAULTS = {
     "extract_email_events": {"name": "Email Calendar Events",    "schedule": "cron",  "scheduled_time": None,    "cron_expression": "0 */1 * * *", "ship_paused": True, "legacy_names": ["Email → Calendar Events"]},
     "classify_events":      {"name": "Calendar Classify Events", "schedule": "cron",  "scheduled_time": None,    "cron_expression": "0 6,18 * * *", "ship_paused": True, "legacy_names": ["Classify Calendar Events"]},
     "check_email_urgency":   {"name": "Email Tags",               "schedule": "cron",  "scheduled_time": None,    "cron_expression": "0 * * * *", "ship_paused": True, "old_cron_expressions": ["*/15 * * * *"], "legacy_names": ["Email Triage", "Urgent Email"]},
+    # RUFFS: alertas de precio del MCP «Inversiones». Activa: sin alertas no hace nada.
+    "check_investment_alerts": {"name": "Alertas de inversión",  "schedule": "cron",  "scheduled_time": None,    "cron_expression": "*/15 * * * *"},
     "audit_skills":          {"name": "Skills Audit",             "trigger_type": "event", "trigger_event": "skill_added", "trigger_count": 5, "schedule": None, "scheduled_time": None, "cron_expression": None, "legacy_names": ["Audit Skills"]},
 }
 
@@ -2073,6 +2075,20 @@ class TaskScheduler:
                     task.scheduled_date = None
                     task.cron_expression = defs.get("cron_expression")
                     normalized = True
+                if (
+                    task.status == "active"
+                    and (task.trigger_type or "schedule") == "schedule"
+                    and task.next_run is None
+                    and defs.get("cron_expression")
+                ):
+                    # Una tarea programada sin próxima ejecución no corre nunca
+                    # (p. ej. si croniter faltaba al sembrarla): se repara aquí.
+                    task.next_run = compute_next_run(
+                        task.schedule, task.scheduled_time, task.scheduled_day, task.scheduled_date,
+                        after=_utcnow(), cron_expression=task.cron_expression,
+                        tz_name=_resolve_task_timezone(db, task),
+                    )
+                    normalized = normalized or task.next_run is not None
                 if normalized:
                     renamed.append(task.action)
                 ships_paused = bool(defs.get("ship_paused"))
