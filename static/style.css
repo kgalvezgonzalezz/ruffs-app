@@ -5506,6 +5506,18 @@ body.bg-pattern-sparkles {
     .vis-row:hover {
       background: color-mix(in srgb, var(--fg) 5%, transparent);
     }
+    /* RUFFS: reordenar herramientas arrastrando ⋮⋮ (mouse o dedo) */
+    .vis-drag {
+      flex: none; width: 14px; margin-right: -4px; text-align: center;
+      font-size: 12px; letter-spacing: -2px; line-height: 1;
+      color: color-mix(in srgb, var(--fg) 35%, transparent);
+      cursor: grab; touch-action: none; user-select: none;
+    }
+    .vis-drag:hover { color: var(--fg); }
+    .vis-row.vis-dragging { background: color-mix(in srgb, var(--accent, var(--red)) 14%, transparent); cursor: grabbing; }
+    .vis-order-tip { font-size: 11px; opacity: 0.7; padding: 4px 6px 2px; }
+    .vis-order-tip a { color: var(--accent, var(--red)); text-decoration: none; }
+    @media (max-width: 768px) { .vis-drag { width: 22px; font-size: 16px; } }
     .vis-row input[type="checkbox"] {
       display: none;
     }

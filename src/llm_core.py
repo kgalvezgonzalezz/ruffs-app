@@ -649,6 +649,76 @@ def _as_content_blocks(content) -> List[Dict]:
     return []
 
 
+# ─── RUFFS: que un adjunto nunca rompa el chat ──────────────────────────────
+# Visto en uso real: «OpenRouter returned HTTP 400: The total text input size
+# exceeds 8 MB» al adjuntar dos audios. El audio iba en base64 dentro del
+# mensaje y, como queda guardado en el historial, TODOS los mensajes siguientes
+# de ese chat fallaban igual. Aquí, justo antes de enviar:
+#   * los audios/videos/archivos binarios dentro del mensaje se cambian por una
+#     nota (ningún modelo de texto los usa; se transcriben con Whisper);
+#   * si aun así el pedido pasa el tope, se omiten imágenes empezando por las
+#     más antiguas y, en último caso, se recorta el texto más largo antiguo.
+MAX_REQUEST_CHARS = 6_500_000   # holgura bajo los 8 MB de OpenRouter (otros aceptan más)
+_BINARY_PART_TYPES = {"audio", "input_audio", "video", "file", "input_file"}
+
+
+def _part_size(part) -> int:
+    try:
+        return len(json.dumps(part, ensure_ascii=False))
+    except Exception:
+        return len(str(part))
+
+
+def _binary_note(part: Dict) -> Dict:
+    kind = part.get("type", "file")
+    what = "Audio" if "audio" in kind else ("Video" if kind == "video" else "Archivo")
+    return {"type": "text", "text": (f"[{what} adjunto: no se envía dentro del mensaje. Si necesitas su "
+                                     "contenido, transcríbelo con transcribe_audio usando el id del adjunto.]")}
+
+
+def _limit_payload_size(messages: List[Dict]) -> List[Dict]:
+    if not messages:
+        return messages
+    out: List[Dict] = []
+    for msg in messages:
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, list) and any(isinstance(p, dict) and p.get("type") in _BINARY_PART_TYPES
+                                             for p in content):
+            msg = {**msg, "content": [(_binary_note(p) if isinstance(p, dict) and p.get("type") in _BINARY_PART_TYPES
+                                       else p) for p in content]}
+        out.append(msg)
+    total = sum(_part_size(m) for m in out)
+    if total <= MAX_REQUEST_CHARS:
+        return out
+    logger.warning("Pedido al modelo demasiado grande (%d caracteres): se omiten adjuntos antiguos", total)
+    # 1) Imágenes, de la más antigua a la más nueva.
+    for i, msg in enumerate(out):
+        if total <= MAX_REQUEST_CHARS:
+            break
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            continue
+        new_parts = []
+        for p in content:
+            if total > MAX_REQUEST_CHARS and isinstance(p, dict) and p.get("type") == "image_url":
+                total -= _part_size(p)
+                p = {"type": "text", "text": "[Imagen omitida: el mensaje superaba el tamaño máximo que acepta el modelo.]"}
+                total += _part_size(p)
+            new_parts.append(p)
+        out[i] = {**msg, "content": new_parts}
+    # 2) Textos enormes antiguos (no el último mensaje), recortados por el medio.
+    for i, msg in enumerate(out[:-1]):
+        if total <= MAX_REQUEST_CHARS:
+            break
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, str) and len(content) > 20000:
+            keep = max(20000, len(content) - (total - MAX_REQUEST_CHARS))
+            cut = content[: keep // 2] + "\n[…texto recortado: el pedido superaba el tamaño máximo…]\n" + content[-keep // 2:]
+            total -= len(content) - len(cut)
+            out[i] = {**msg, "content": cut}
+    return out
+
+
 def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
     """Strip RUFFS-only metadata before sending messages to providers.
 
@@ -661,6 +731,7 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
     it leaves the tool result dangling and breaks the next round.
     """
     allowed = {"role", "content", "name", "tool_call_id", "tool_calls", "function_call"}
+    messages = _limit_payload_size(messages)
     cleaned = []
     for msg in messages or []:
         if not isinstance(msg, dict):

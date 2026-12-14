@@ -382,6 +382,49 @@ def analyze_image_with_vl(image_path: str) -> str:
     return analyze_image_with_vl_result(image_path).get("text", "")
 
 
+# RUFFS: las fotos se achican antes de ir al modelo. Una foto de celular (3–12 MB)
+# iba entera en base64: sumaba megas a cada mensaje y podía pasar el tope del
+# proveedor. Con 2048 px por lado el modelo la ve igual de bien.
+MODEL_IMAGE_MAX_SIDE = 2048
+MODEL_IMAGE_KEEP_BYTES = 1_500_000   # más chica que esto y ≤ 2048 px: se envía tal cual
+
+
+def image_for_model(path: str, fmt: str) -> tuple[str, bytes]:
+    """(formato, bytes) de la imagen lista para el modelo (achicada si hace falta)."""
+    fmt = (fmt or "png").lower().replace("jpg", "jpeg")
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        from PIL import Image, ImageOps
+        import io
+        with Image.open(io.BytesIO(raw)) as im:
+            w, h = im.size
+            if len(raw) <= MODEL_IMAGE_KEEP_BYTES and max(w, h) <= MODEL_IMAGE_MAX_SIDE \
+                    and fmt in ("png", "jpeg", "webp", "gif"):
+                return fmt, raw
+            im = ImageOps.exif_transpose(im)
+            im.thumbnail((MODEL_IMAGE_MAX_SIDE, MODEL_IMAGE_MAX_SIDE))
+            buf = io.BytesIO()
+            has_alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
+            if has_alpha:
+                im.save(buf, "PNG", optimize=True)
+                out_fmt = "png"
+                if buf.tell() > MODEL_IMAGE_KEEP_BYTES:   # PNG con transparencia muy pesado
+                    buf = io.BytesIO()
+                    bg = Image.new("RGB", im.size, (255, 255, 255))
+                    bg.paste(im.convert("RGBA"), mask=im.convert("RGBA").split()[-1])
+                    bg.save(buf, "JPEG", quality=85, optimize=True)
+                    out_fmt = "jpeg"
+            else:
+                im.convert("RGB").save(buf, "JPEG", quality=85, optimize=True)
+                out_fmt = "jpeg"
+            data = buf.getvalue()
+            return (out_fmt, data) if len(data) < len(raw) or max(w, h) > MODEL_IMAGE_MAX_SIDE else (fmt, raw)
+    except Exception as e:  # formato que PIL no abre (p. ej. HEIC sin plugin): tal cual
+        logger.info("No pude achicar la imagen %s: %s", os.path.basename(path), e)
+        return fmt, raw
+
+
 def build_user_content(
     text: str,
     attachment_ids: list[str] | None,
@@ -428,9 +471,8 @@ def build_user_content(
 
         if upload_handler.is_image_file(display_name, mime):
             try:
-                with open(path, "rb") as image_file:
-                    encoded_string = base64.b64encode(image_file.read()).decode("utf-8")
-                image_format = ext[1:]
+                image_format, raw = image_for_model(path, ext[1:])
+                encoded_string = base64.b64encode(raw).decode("utf-8")
                 content.append({
                     "type": "image_url",
                     "image_url": {"url": f"data:image/{image_format};base64,{encoded_string}"},
@@ -443,20 +485,22 @@ def build_user_content(
                     content.insert(0, {"type": "text", "text": "[Image attached but could not be processed]"})
 
         elif upload_handler.is_audio_file(display_name, mime):
+            # RUFFS: el audio NO va dentro del mensaje. Antes se mandaba entero en
+            # base64: los modelos de texto no lo escuchan y, visto en uso real, dos
+            # mp3 (4,4 + 1,6 MB) pasaron el límite de 8 MB de OpenRouter y el chat
+            # quedó roto para siempre (el audio queda en el historial). Se transcribe
+            # en el PC con Whisper (herramienta transcribe_audio).
             try:
-                with open(path, "rb") as audio_file:
-                    encoded_string = base64.b64encode(audio_file.read()).decode("utf-8")
-                audio_format = ext[1:]
-                content.append({
-                    "type": "audio",
-                    "audio": {"url": f"data:audio/{audio_format};base64,{encoded_string}"},
-                })
-            except Exception as e:
-                logger.error(f"Failed to encode audio {fid}: {e}")
-                if content and content[0]["type"] == "text":
-                    content[0]["text"] += "\n\n[Audio attached but could not be processed]"
-                else:
-                    content.insert(0, {"type": "text", "text": "[Audio attached but could not be processed]"})
+                size_mb = os.path.getsize(path) / 1048576
+            except OSError:
+                size_mb = 0
+            note = (f"\n\n[Audio attached: {display_name} (id: {fid}, {size_mb:.1f} MB). You cannot hear it: "
+                    f"to know what it says, transcribe it with the transcribe_audio tool (file: {fid}). "
+                    "If there are several audios, transcribe each one.]")
+            if content and content[0]["type"] == "text":
+                content[0]["text"] += note
+            else:
+                content.insert(0, {"type": "text", "text": note.strip()})
 
         elif upload_handler.is_document_file(display_name, mime):
             if mime == "application/pdf":

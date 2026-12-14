@@ -3,6 +3,7 @@
 // ES6 module — entry point, no exports (wires all modules together)
 // ============================================
 import Storage from './js/storage.js';
+import './js/i18n.js';   // RUFFS: interfaz en español
 import uiModule from './js/ui.js';
 import fileHandlerModule from './js/fileHandler.js';
 import modelsModule from './js/models.js';
@@ -2735,6 +2736,8 @@ function initializeEventListeners() {
   (function initUIVisibility() {
     // Apply saved visibility on load
     applyUIVis(loadUIVis());
+    // RUFFS: orden de las herramientas (Navegador primero; reordenable en Apariencia)
+    import('./js/sidebarOrder.js').then(m => m.initSidebarOrder()).catch(e => console.warn('orden de la barra:', e));
 
     // The only two modals without a per-module makeWindowDraggable call. Wire
     // them onto the shared helper, drag-only, to match their old behavior.

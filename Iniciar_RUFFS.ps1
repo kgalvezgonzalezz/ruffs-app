@@ -324,5 +324,5 @@ if ($Window) {
     Write-Host "RUFFS se abrirá en su propia ventana. Cerrarla no lo apaga: cierra esta consola o pulsa Ctrl+C."
     & $appPy ruffs_desktop.py --host $BindHost --port $Port
 } else {
-    & $appPy -m uvicorn app:app --host $BindHost --port $Port
+    & $appPy -m uvicorn app:app --host $BindHost --port $Port --timeout-graceful-shutdown 5
 }

@@ -1968,7 +1968,7 @@ import * as Modals from './modalManager.js';
     pill.style.display = p.txt ? '' : 'none';
     if (status === 'saved') {
       setTimeout(() => {
-        if (pill.textContent === 'Saved') _setPdfSaveStatus('idle');
+        if (pill.textContent === 'Saved' || pill.textContent === 'Guardado') _setPdfSaveStatus('idle');
       }, 1200);
     }
   }

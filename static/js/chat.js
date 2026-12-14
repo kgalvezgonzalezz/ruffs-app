@@ -1033,6 +1033,21 @@ import createResearchSynapse from './researchSynapse.js';
       // Multi-bubble agent tracking
       let roundHolder = holder;       // Current AI text bubble (changes per round)
       let roundText = '';             // Text accumulated for current round
+      // RUFFS: en modo agente, con el razonamiento oculto, lo que escribe el modelo
+      // entre pasos («Voy a buscar…», «Ahora sí abro…») se ve plegado a una línea
+      // DESDE QUE EMPIEZA, no recién cuando llega la herramienta. Si crece como una
+      // respuesta de verdad (más de 300 caracteres sin herramienta), se despliega.
+      function _ruffsNarrationWhileStreaming() {
+        if (!roundHolder || !_isAgent || !document.body.classList.contains('hide-thinking')) return;
+        if (roundHolder.dataset.narration) return;   // ya decidido
+        const len = stripToolBlocks(roundText).replace(/<think[\s\S]*?(<\/think>|$)/gi, '').trim().length;
+        if (len > 300) {
+          roundHolder.classList.remove('narration-pending', 'agent-narration');
+          roundHolder.dataset.narration = 'answer';
+        } else if (len > 0) {
+          roundHolder.classList.add('agent-narration', 'narration-pending');
+        }
+      }
       let currentToolBubble = null;   // Current tool execution bubble
       let roundFinalized = false;     // Whether current round's text is finalized
       let _sourcesHtml = '';          // Sources box HTML to prepend to body
@@ -1722,6 +1737,7 @@ import createResearchSynapse from './researchSynapse.js';
                   // Normal streaming
                   if (spinner && spinner.element) spinner.destroy();
                   _renderStream();
+                  _ruffsNarrationWhileStreaming();
                   _scheduleThinkingSpinner();
                   // Feed streaming TTS with accumulated text
                   if (streamingTTS) window.aiTTSManager.streamingUpdate(roundText);
@@ -2039,6 +2055,8 @@ import createResearchSynapse from './researchSynapse.js';
                     // RUFFS: texto antes de una herramienta = narración del agente
                     // («Ahora reviso…»). Con el razonamiento oculto se pliega a una línea.
                     roundHolder.classList.add('agent-narration');
+                    roundHolder.classList.remove('narration-pending');
+                    roundHolder.dataset.narration = 'yes';
                     var _body3 = roundHolder.querySelector('.body');
                     var _contentEl3 = _ensureStreamLayout(_body3);
                     _contentEl3.style.minHeight = '';  // clear streaming inflate
@@ -2446,6 +2464,8 @@ import createResearchSynapse from './researchSynapse.js';
       // Remove streaming class from all round bubbles
       holder.classList.remove('streaming');
       if (roundHolder && roundHolder !== holder) roundHolder.classList.remove('streaming');
+      // RUFFS: la última ronda era la respuesta, no narración: se muestra entera.
+      document.querySelectorAll('.msg.narration-pending').forEach(m => m.classList.remove('narration-pending', 'agent-narration'));
 
       const _isBgFinal = (sessionModule.getCurrentSessionId() !== streamSessionId) || _backgroundStreams.has(streamSessionId);
       if (!_isBgFinal) {
@@ -2708,6 +2728,7 @@ import createResearchSynapse from './researchSynapse.js';
 
     } catch (err) {
       _renderStream(true);
+      document.querySelectorAll('.msg.narration-pending').forEach(m => m.classList.remove('narration-pending', 'agent-narration'));
       // Clean up any active spinner (e.g. "Generating response" during tool calls)
       if (spinner && spinner.element) spinner.destroy();
       _cancelThinkingTimer();

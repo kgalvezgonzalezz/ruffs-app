@@ -2522,6 +2522,10 @@ const chatRenderer = {
   appendReportButton,
   buildImageBubble,
   buildFileCard,
+  // RUFFS: sin esta exportación el chat en vivo fallaba en silencio al armar la
+  // tarjeta del archivo (Abrir / Descargar) y solo aparecía al recargar.
+  fileEventsOf,
+  buildDownloadActions,
   hideWelcomeScreen,
   showWelcomeScreen,
   createMsgFooter,

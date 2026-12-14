@@ -160,7 +160,11 @@ def main() -> int:
 
     import uvicorn
 
-    config = uvicorn.Config("app:app", host=args.host, port=args.port, log_level="info")
+    # RUFFS: sin tope, uvicorn esperaba PARA SIEMPRE a que se cerraran las
+    # conexiones en vivo (el teléfono por Tailscale, una pestaña, el panel
+    # Navegador…) y Ctrl+C «no hacía nada».
+    config = uvicorn.Config("app:app", host=args.host, port=args.port, log_level="info",
+                            timeout_graceful_shutdown=5)
     server = uvicorn.Server(config)
 
     if args.no_window:
@@ -201,8 +205,12 @@ def main() -> int:
             )
             try:
                 input()
-            except EOFError:  # no console to read from: just keep serving
-                while t.is_alive():
+            except EOFError:
+                # En una consola de verdad, EOF es Ctrl+C (en Windows a veces llega
+                # así en vez de KeyboardInterrupt) o Ctrl+Z: la persona quiere salir.
+                if _has_console():
+                    break
+                while t.is_alive():   # sin consola (servicio): seguir sirviendo
                     t.join(1)
                 break
             if not t.is_alive():
@@ -216,13 +224,59 @@ def main() -> int:
     server.should_exit = True
     close_window()
     try:
-        t.join(timeout=15)
+        t.join(timeout=12)
+        if t.is_alive():
+            server.force_exit = True
+            t.join(timeout=3)
     except KeyboardInterrupt:
         server.force_exit = True
         print("[RUFFS] Apagado forzado.", flush=True)
-        os._exit(0)
+    _stop_children()
     print("[RUFFS] RUFFS apagado.", flush=True)
+    # RUFFS: salida inmediata. Una salida «normal» esperaba hilos que no terminan
+    # (tareas en segundo plano, conexiones) y la consola quedaba colgada.
+    _hard_exit(0)
     return 0
+
+
+def _has_console() -> bool:
+    try:
+        return os.isatty(0)
+    except Exception:
+        return False
+
+
+def _stop_children() -> None:
+    """Cierra lo que RUFFS abrió: navegador en vivo, Whisper y procesos hijos
+    (servidores MCP…), para que no queden colgados tras el apagado."""
+    for mod, fn in (("src.browser_live", "stop"), ("services.stt.whisper_local", "shutdown")):
+        try:
+            getattr(__import__(mod, fromlist=[fn]), fn)()
+        except Exception:
+            pass
+    if os.name == "nt":
+        try:
+            import subprocess
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"(Get-CimInstance Win32_Process -Filter 'ParentProcessId={os.getpid()}').ProcessId"],
+                capture_output=True, text=True, timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            for pid in out.split():
+                if pid.isdigit() and int(pid) != os.getpid():
+                    subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, timeout=8,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception:
+            pass
+
+
+def _hard_exit(code: int) -> None:
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.flush()
+        except Exception:
+            pass
+    os._exit(code)
 
 
 if __name__ == "__main__":
