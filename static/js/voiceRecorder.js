@@ -16,7 +16,7 @@ import voiceLocal from './voiceLocal.js';
 // Dentro de la ventana de RUFFS (WebView2 / WKWebView) el reconocimiento del
 // navegador falla siempre con «network»: ahí «browser» usa la voz local
 // (Vosk, sin internet). En Chrome/Edge normales sigue siendo el del navegador.
-const _prefs = { autoSend: true, silenceMs: 1500, lang: '', wake: false, keyword: 'RUFFS' };
+const _prefs = { autoSend: true, silenceMs: 1500, lang: '', wake: false, keyword: 'RUFFS', conversation: true };
 let _cb = {};            // showToast / showError / onFileCreated de la última grabación
 let _local = null;       // dictado local en curso
 let _wake = null;        // escucha de la palabra clave en curso
@@ -50,7 +50,8 @@ export function effectiveProvider() {
 function _syncUI() { if (window._updateSendBtnIcon) window._updateSendBtnIcon(); }
 
 function _ruffsIsSpeaking() {
-  return !!((window.aiTTSManager && window.aiTTSManager.isPlaying)
+  // _processing: entre una frase y la siguiente isPlaying es false un instante.
+  return !!((window.aiTTSManager && (window.aiTTSManager.isPlaying || window.aiTTSManager._processing))
     || (window.speechSynthesis && window.speechSynthesis.speaking));
 }
 
@@ -63,7 +64,9 @@ function _watchRuffsSpeech() {
   _speechWatch = setInterval(() => {
     if (!_prefs.wake) { clearInterval(_speechWatch); _speechWatch = null; _pausedForSpeech = false; return; }
     const speaking = _ruffsIsSpeaking();
-    if (speaking && _wake && !_wake.woken && _wake.mode !== 'dictate') {
+    if (speaking && _wake && _wake.native && _prefs.conversation) {
+      // App de Android: el micrófono sigue abierto para interrumpir con «Ruffs».
+    } else if (speaking && _wake && !_wake.woken && _wake.mode !== 'dictate') {
       _pausedForSpeech = true;
       _pauseWake();
     } else if (!speaking && _pausedForSpeech && !_wake && !_local && !isRecording) {
@@ -105,7 +108,61 @@ function _autoSend() {
 function _afterTranscript(text, showToast) {
   if (!text) return;
   insertTranscription(text, _prefs.autoSend ? null : showToast);
-  if (_prefs.autoSend) _autoSend();
+  if (_prefs.autoSend) { _voiceTurnAt = Date.now(); _autoSend(); }
+}
+
+// ── RUFFS: modo conversación (como JARVIS) ─────────────────────────────────
+// Si le hablaste por voz, RUFFS te contesta en voz alta y, al terminar de
+// hablar, sigue escuchando unos segundos SIN que repitas la palabra clave.
+// Si no dices nada, vuelve a esperar «Ruffs». Tocar el micrófono o Esc
+// mientras habla lo interrumpe; en la app de Android también decir «Ruffs».
+let _voiceTurnAt = 0;
+let _followUp = false;            // el dictado en curso es la escucha tras responder
+const FOLLOW_UP_WAIT_MS = 7000;   // sin voz este tiempo → se termina la conversación
+
+/** chat.js al enviar: ¿este mensaje llegó por voz (y se envió solo)? */
+export function takeVoiceTurn() {
+  const t = _voiceTurnAt;
+  _voiceTurnAt = 0;
+  return !!t && Date.now() - t < 15000;
+}
+
+/** ¿Leer en voz alta la respuesta a un mensaje que llegó por voz? */
+export function conversationOn() {
+  return !!_prefs.conversation && _sttProvider !== 'disabled';
+}
+
+/** chat.js cuando RUFFS terminó de decir la respuesta a un turno por voz. */
+export function afterSpokenReply() {
+  if (!conversationOn() || isRecording || _local) return;
+  if (_wake && (_wake.woken || _wake.mode === 'dictate')) return;
+  _pauseWake();
+  _followUp = true;
+  _beep();
+  if (effectiveProvider() === 'vosk') {
+    _startLocalDictation({ followUp: true });
+  } else {
+    startRecording(_cb.onFileCreated, _cb.showToast, _cb.showError);
+  }
+}
+
+function _stopRuffsSpeaking() {
+  try { if (window.aiTTSManager) window.aiTTSManager.stop(); } catch (_) {}
+  try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) {}
+}
+
+// Esc mientras RUFFS habla: que se calle.
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && _ruffsIsSpeaking()) _stopRuffsSpeaking();
+});
+
+// ¿Lo que RUFFS está diciendo ahora contiene su propio nombre? (en la app de
+// Android el micrófono sigue abierto mientras habla: no debe oírse a sí mismo)
+function _speakingOwnName() {
+  const cur = (window.aiTTSManager && window.aiTTSManager.currentText) || '';
+  const kw = (_prefs.keyword || 'RUFFS').trim();
+  if (!cur || !kw) return false;
+  return String(cur).split(/[^\p{L}\p{N}]+/u).some(w => w && window.wakeWordMatches && window.wakeWordMatches(w, kw));
 }
 
 function _showPartial(base, text) {
@@ -131,7 +188,8 @@ async function _ensureLocalModel({ quiet = false } = {}) {
   return _modelPromise;
 }
 
-async function _startLocalDictation() {
+async function _startLocalDictation(opt = {}) {
+  const followUp = !!opt.followUp;
   _pauseWake();
   isRecording = true;
   _syncUI();
@@ -149,20 +207,22 @@ async function _startLocalDictation() {
   _local = voiceLocal.listen({
     mode: 'dictate', lang: _prefs.lang,
     silenceMs: auto ? _prefs.silenceMs : 60 * 60 * 1000,
-    maxWaitMs: auto ? 8000 : 60 * 60 * 1000,
+    maxWaitMs: followUp ? FOLLOW_UP_WAIT_MS : (auto ? 8000 : 60 * 60 * 1000),
     onPartial: (t) => _showPartial(base, t),
   });
-  _toast(auto ? 'Te escucho… al terminar de hablar se envía solo' : 'Te escucho… pulsa el micrófono para terminar');
+  _toast(followUp ? 'Te sigo escuchando… (si no dices nada, vuelvo a esperar la palabra clave)'
+    : (auto ? 'Te escucho… al terminar de hablar se envía solo' : 'Te escucho… pulsa el micrófono para terminar'), 3500);
   try {
     const text = await _local.done;
     _showPartial(base, '');
     if (text) _afterTranscript(text, _cb.showToast);
-    else _toast('No se oyó nada');
+    else if (!followUp) _toast('No se oyó nada');
   } catch (e) {
     _showPartial(base, '');
     if ((e && e.message) !== 'cancelado') _error('Voz local: ' + (e.message || e));
   } finally {
     _local = null;
+    _followUp = false;
     _resetRecordingUI();
     _resumeWakeSoon();
   }
@@ -222,8 +282,50 @@ function _resumeWakeSoon(ms = 900) {
 async function _startWake() {
   if (_wake || _local || isRecording || !_prefs.wake || _sttProvider === 'disabled') return;
   _watchRuffsSpeech();
-  if (_ruffsIsSpeaking()) { _pausedForSpeech = true; return; }   // vuelve al terminar de hablar
   const kw = (_prefs.keyword || 'RUFFS').trim() || 'RUFFS';
+  const _nativeBarge = _inAndroidApp() && _prefs.conversation && window.__ruffs && window.__ruffs.nativeWake && window.__ruffs.nativeWake.available;
+  if (_ruffsIsSpeaking() && !_nativeBarge) { _pausedForSpeech = true; return; }   // vuelve al terminar de hablar
+  // RUFFS: en la app de Android la palabra clave la escucha el propio teléfono
+  // (Vosk, continuo y sin internet). Antes se usaba el reconocedor de Google
+  // en bucle: escucha una sola frase, había que relanzarlo cada pocos segundos
+  // y entre medio no se oía nada (por eso «Ruffs» casi nunca funcionaba ahí).
+  const nw = _inAndroidApp() && window.__ruffs && window.__ruffs.nativeWake;
+  if (nw && nw.available) {
+    let onEv = null;
+    const ctl = { native: true, mode: 'wake', woken: false, cancel() { nw.off(onEv); try { nw.stop(); } catch (_) {} } };
+    let lastPct = -1;
+    onEv = (d) => {
+      if (_wake !== ctl) return;
+      if (d.ev === 'wake') {
+        nw.off(onEv);
+        _wake = null;
+        ctl.woken = true;
+        if (_ruffsIsSpeaking()) {
+          // Se oyó a sí mismo diciendo su nombre: seguir esperando.
+          if (!_prefs.conversation || _speakingOwnName()) { _resumeWakeSoon(400); return; }
+          _stopRuffsSpeaking();      // «Ruffs» mientras habla: se calla y te escucha
+        }
+        _beep();
+        try { navigator.vibrate && navigator.vibrate(40); } catch (_) {}
+        _toast(`Te escucho… (dijiste «${kw}»)`);
+        startRecording(_cb.onFileCreated, _cb.showToast, _cb.showError);
+      } else if (d.ev === 'downloading') {
+        const pct = Math.floor((d.pct || 0) / 10) * 10;
+        if (pct !== lastPct) { lastPct = pct; _toast(`Descargando la voz sin conexión (${d.mb || 40} MB, una sola vez)… ${pct}%`, 4000); }
+      } else if (d.ev === 'error') {
+        nw.off(onEv);
+        _wake = null;
+        if (!_wakeErrorShown) { _wakeErrorShown = true; _error('Palabra de activación: ' + (d.message || 'error')); }
+        _syncUI();
+        _resumeWakeSoon(15000);
+      }
+    };
+    nw.on(onEv);
+    _wake = ctl;
+    nw.start(kw, (_prefs.lang || document.documentElement.lang || 'es').slice(0, 2));
+    _syncUI();
+    return;
+  }
   if (effectiveProvider() !== 'vosk' && window.wakeWordDetector && _browserSttWorks()) {
     // Chrome/Edge normales: detector del navegador.
     const det = window.wakeWordDetector;
@@ -510,6 +612,8 @@ function insertTranscription(text, showToast) {
  */
 export function startRecording(onFileCreated, showToast, showError) {
   _cb = { onFileCreated, showToast, showError };
+  // RUFFS: si estaba hablando, se calla para escucharte (y no se oye a sí mismo).
+  if (_ruffsIsSpeaking()) _stopRuffsSpeaking();
   if (effectiveProvider() === 'vosk') {
     _startLocalDictation();
     return;
@@ -667,6 +771,9 @@ const voiceRecorderModule = {
   getWakeState,
   effectiveProvider,
   restartWake,
+  takeVoiceTurn,
+  conversationOn,
+  afterSpokenReply,
   get _sttProvider() { return _sttProvider; },
   set _sttProvider(v) { _sttProvider = v; },
 };

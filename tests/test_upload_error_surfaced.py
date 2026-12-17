@@ -17,7 +17,7 @@ SRC = Path(__file__).resolve().parent.parent / "static/js/fileHandler.js"
 
 def _upload_pending_body() -> str:
     text = SRC.read_text(encoding="utf-8")
-    start = text.index("export async function uploadPending()")
+    start = text.index("export async function uploadPending(")
     rest = text[start:]
     m = re.search(r"\n(export |function )", rest[1:])
     return rest[: m.start() + 1] if m else rest
@@ -27,5 +27,7 @@ def test_upload_pending_checks_response_and_surfaces_error():
     body = _upload_pending_body()
     # Must guard on the HTTP status before trusting the body...
     assert re.search(r"if\s*\(\s*!res\.ok\s*\)", body), "uploadPending must check res.ok"
-    # ...and tell the user the upload failed (not swallow it).
-    assert "Upload failed" in body
+    # ...and tell the user the upload failed (not swallow it): in strict mode
+    # it throws (the chat then does NOT send the message), otherwise a toast.
+    assert "throw new UploadError" in body
+    assert "No se pudo subir" in body

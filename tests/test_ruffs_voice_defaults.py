@@ -24,11 +24,13 @@ def _saved(f):
     return json.loads(f.read_text(encoding="utf-8"))
 
 
-def test_new_install_defaults_are_free_browser_voice(tmp_path, monkeypatch):
+def test_new_install_defaults_are_free_voices(tmp_path, monkeypatch):
+    # Dictado con el dispositivo; lectura con la voz natural (gratis) de Microsoft.
     _settings_file(tmp_path, monkeypatch, None)
     s = S.load_settings()
     assert s["stt_enabled"] is True and s["stt_provider"] == "browser"
-    assert s["tts_enabled"] is True and s["tts_provider"] == "browser"
+    assert s["tts_enabled"] is True and s["tts_provider"] == "edge_tts"
+    assert s["tts_voice"] == "es-CL-CatalinaNeural"
 
 
 def test_old_install_with_voice_disabled_gets_it_once(tmp_path, monkeypatch):
@@ -93,3 +95,49 @@ def test_whisper_auto_model_migration(tmp_path, monkeypatch):
     # Quien usa «Local (Whisper)» con base lo eligió: no se toca.
     f = _settings_file(tmp_path, monkeypatch, {"stt_provider": "local", "stt_model": "base"})
     assert B.whisper_auto_model_once() is False and _saved(f)["stt_model"] == "base"
+
+
+def _edge_installed(monkeypatch, ok=True):
+    import builtins
+    real = builtins.__import__
+
+    def fake(name, *a, **k):
+        if name == "edge_tts" and not ok:
+            raise ImportError("sin edge_tts")
+        if name == "edge_tts" and ok:
+            return type(sys)("edge_tts")
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", fake)
+
+
+def test_natural_voice_replaces_unchosen_device_voice_once(tmp_path, monkeypatch):
+    _edge_installed(monkeypatch)
+    f = _settings_file(tmp_path, monkeypatch, {"tts_provider": "browser", "tts_voice": "", "default_model": "x/y"})
+    assert B.natural_voice_once() is True
+    s = _saved(f)
+    assert s["tts_provider"] == "edge_tts" and s["tts_voice"] == B.NATURAL_VOICE
+    assert s[B.NATURAL_VOICE_MARKER] is True and s["default_model"] == "x/y"
+    # Si después vuelve a la del dispositivo, se respeta.
+    s.update(tts_provider="browser", tts_voice="")
+    f.write_text(json.dumps(s), encoding="utf-8")
+    S._invalidate_caches()
+    assert B.natural_voice_once() is False
+    assert _saved(f)["tts_provider"] == "browser"
+
+
+def test_natural_voice_keeps_a_chosen_device_voice_or_provider(tmp_path, monkeypatch):
+    _edge_installed(monkeypatch)
+    f = _settings_file(tmp_path, monkeypatch, {"tts_provider": "browser", "tts_voice": "Microsoft Sabina"})
+    assert B.natural_voice_once() is False
+    assert _saved(f)["tts_voice"] == "Microsoft Sabina"
+    f = _settings_file(tmp_path, monkeypatch, {"tts_provider": "openrouter", "tts_voice": ""})
+    assert B.natural_voice_once() is False
+    assert _saved(f)["tts_provider"] == "openrouter"
+
+
+def test_natural_voice_waits_until_edge_is_installed(tmp_path, monkeypatch):
+    _edge_installed(monkeypatch, ok=False)
+    f = _settings_file(tmp_path, monkeypatch, {"tts_provider": "browser", "tts_voice": ""})
+    assert B.natural_voice_once() is False
+    s = _saved(f)
+    assert s["tts_provider"] == "browser" and B.NATURAL_VOICE_MARKER not in s

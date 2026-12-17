@@ -185,13 +185,118 @@ class AITTSManager {
     }
 
     _findBrowserVoice() {
-        if (!this.browserVoice) return null;
         const voices = window.speechSynthesis.getVoices();
-        const target = this.browserVoice.toLowerCase();
-        // Try exact match first, then partial
-        return voices.find(v => v.name.toLowerCase() === target) ||
-               voices.find(v => v.name.toLowerCase().includes(target)) ||
-               null;
+        if (this.browserVoice) {
+            const target = this.browserVoice.toLowerCase();
+            // Try exact match first, then partial
+            const chosen = voices.find(v => v.name.toLowerCase() === target) ||
+                   voices.find(v => v.name.toLowerCase().includes(target));
+            if (chosen) return chosen;
+        }
+        return this._bestBrowserVoice(voices);
+    }
+
+    // RUFFS: sin voz elegida, la más natural del dispositivo en el idioma de
+    // la página (Edge trae voces «Online (Natural)», Android las de Google en
+    // red, Mac las «Premium/Enhanced»). La voz por defecto suele ser la más robótica.
+    _bestBrowserVoice(voices) {
+        if (!voices || !voices.length) return null;
+        const lang = ((document.documentElement.lang || navigator.language || 'es') + '').toLowerCase().slice(0, 2);
+        const same = voices.filter(v => (v.lang || '').toLowerCase().startsWith(lang));
+        if (!same.length) return null;
+        const score = (v) => {
+            const n = (v.name || '').toLowerCase();
+            let s = 0;
+            if (/natural|neural|online|premium|enhanced|wavenet|studio/.test(n)) s += 10;
+            if (/google/.test(n)) s += 4;
+            if (/(es-cl|chile)/.test((v.lang || '').toLowerCase() + ' ' + n)) s += 3;
+            else if (/(es-419|es-mx|es-us|mexic|latin)/.test((v.lang || '').toLowerCase() + ' ' + n)) s += 2;
+            if (v.localService === false) s += 1;
+            if (/compact|espeak|robot/.test(n)) s -= 10;
+            return s;
+        };
+        return same.slice().sort((a, b) => score(b) - score(a))[0];
+    }
+
+    /** Divide lo que se va a decir en frases (la primera, corta: empieza antes). */
+    splitForSpeech(text) {
+        const t = String(text || '').replace(/\s+/g, ' ').trim();
+        if (!t) return [];
+        // OpenRouter cobra (o descuenta del límite diario de los modelos gratis)
+        // por petición: ahí se pide todo en una sola.
+        if (this._provider === 'openrouter') return [t];
+        const parts = t.split(/(?<=[.!?…;:])\s+(?=[^\s])/u);
+        const out = [];
+        let cur = '';
+        for (const p of parts) {
+            const limit = out.length === 0 ? 90 : 320;
+            if (cur && (cur.length + p.length + 1) > limit) { out.push(cur); cur = p; }
+            else cur = cur ? cur + ' ' + p : p;
+        }
+        if (cur) out.push(cur);
+        return out;
+    }
+
+    /** Versión para escuchar (resumen si hace falta), guardada por mensaje. */
+    async spokenFor(text) {
+        const mode = this.autoPlayMode || 'smart';
+        const key = mode + ':' + this.getCacheKey(String(text || ''));
+        this._spokenCache = this._spokenCache || new Map();
+        if (this._spokenCache.has(key)) return this._spokenCache.get(key);
+        const job = (async () => {
+            try {
+                const r = await fetch('/api/tts/spoken', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: text, mode: mode }),
+                });
+                if (r.ok) {
+                    const j = await r.json();
+                    if (j && typeof j.speech === 'string' && j.speech.trim()) return j.speech;
+                }
+            } catch (e) { /* sin servidor: se lee la respuesta tal cual */ }
+            return null;
+        })();
+        this._spokenCache.set(key, job);
+        const res = await job;
+        if (res === null) this._spokenCache.delete(key);   // reintentar la próxima vez
+        return res === null ? this.extractPlainText(text) : res;
+    }
+
+    /** Encola un texto ya preparado, frase a frase; el botón vuelve a «play» al final. */
+    enqueueSpeech(speech, button, resetFn, onDone = null) {
+        const chunks = this.splitForSpeech(speech);
+        if (!chunks.length) { if (resetFn) resetFn(); if (onDone) onDone(); return; }
+        chunks.forEach((c, i) => {
+            const last = i === chunks.length - 1;
+            this._queue.push({ text: c, button, resetFn, last, onDone: last ? onDone : null });
+        });
+        if (!this._processing) this._processQueue();
+    }
+
+    /**
+     * Botón ▶ de un mensaje: lee lo mismo que la lectura automática (un
+     * resumen hablado si la respuesta trae tablas, código, listas o es
+     * larga), no el texto entero palabra por palabra.
+     */
+    async speakMessage(text, button, resetFn) {
+        const ICON_LOADING = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="9" stroke-dasharray="42" stroke-dashoffset="12" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite"/></circle></svg>';
+        const token = this._speakToken = (this._speakToken || 0) + 1;
+        if (button) { button.innerHTML = ICON_LOADING; button.classList.add('loading'); button.title = 'Preparando la lectura…'; }
+        const speech = await this.spokenFor(text);
+        if (token !== this._speakToken) return;   // se pulsó detener u otro ▶ mientras tanto
+        this.enqueueSpeech(speech, button, resetFn);
+    }
+
+    // Una sola síntesis por frase aunque se pida dos veces (precarga + reproducción).
+    _synthOnce(text) {
+        this._inflight = this._inflight || new Map();
+        const key = this.getCacheKey(this.extractPlainText(text));
+        if (this.cache.has(key)) return Promise.resolve(this.cache.get(key));
+        if (this._inflight.has(key)) return this._inflight.get(key);
+        const p = this.synthesize(text).finally(() => this._inflight.delete(key));
+        this._inflight.set(key, p);
+        return p;
     }
 
     async play(text) {
@@ -242,6 +347,8 @@ class AITTSManager {
     }
 
     stop() {
+        // Una lectura que aún se estaba preparando (resumen) ya no debe sonar.
+        this._speakToken = (this._speakToken || 0) + 1;
         // Cancel streaming TTS
         this._streamActive = false;
         if (this._streamDebounceTimer) {
@@ -277,23 +384,17 @@ class AITTSManager {
     // escribiendo mientras trabaja). Si trae tablas, código, listas o es larga,
     // el servidor prepara un resumen para escuchar; ese texto solo se oye: el
     // chat sigue mostrando la respuesta normal.
-    async speakFinal(text, button, resetFn) {
-        var mode = this.autoPlayMode || 'smart';
-        var speech = text;
-        try {
-            if (button) { button.classList.add('loading'); button.title = 'Preparando la lectura…'; }
-            var r = await fetch('/api/tts/spoken', {
-                method: 'POST', credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text: text, mode: mode }),
-            });
-            if (r.ok) {
-                var j = await r.json();
-                if (j && typeof j.speech === 'string' && j.speech.trim()) speech = j.speech;
-            }
-        } catch (e) { /* sin servidor: se lee la respuesta tal cual */ }
-        if (!this.autoPlay) { if (button) button.classList.remove('loading'); return; }
-        this.enqueue(speech, button, resetFn);
+    // opts.force: leer aunque la lectura automática esté apagada (le hablaste
+    // por voz: modo conversación). opts.onDone: al terminar de decirlo entero.
+    async speakFinal(text, button, resetFn, opts = {}) {
+        const onDone = typeof opts.onDone === 'function' ? opts.onDone : null;
+        if (!this.available || this._provider === 'disabled') { if (onDone) onDone(); return; }
+        if (button) { button.classList.add('loading'); button.title = 'Preparando la lectura…'; }
+        const token = this._speakToken = (this._speakToken || 0) + 1;
+        const speech = await this.spokenFor(text);
+        if (token !== this._speakToken) return;
+        if (!this.autoPlay && !opts.force) { if (button) button.classList.remove('loading'); return; }
+        this.enqueueSpeech(speech, button, resetFn, onDone);
     }
 
     enqueue(text, button, resetFn) {
@@ -309,6 +410,9 @@ class AITTSManager {
 
         while (this._queue.length > 0) {
             const item = this._queue[0];
+            // Mientras suena esta frase se prepara la siguiente: sin silencios entre frases.
+            const next = this._queue[1];
+            if (next && !this.useBrowserTTS) this._synthOnce(next.text).catch(() => {});
             try {
                 await this._playQueueItem(item);
             } catch (err) {
@@ -324,28 +428,42 @@ class AITTSManager {
     }
 
     async _playQueueItem(item) {
-        const { text, button, resetFn } = item;
+        const { text, resetFn } = item;
+        const button = item.button || (item.button = document.createElement('button'));
+        this.currentText = text;
         const ICON_LOADING = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="9" stroke-dasharray="42" stroke-dashoffset="12" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite"/></circle></svg>';
         var ICON_STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
 
         button.innerHTML = ICON_LOADING;
         button.classList.add('loading');
         button.style.color = '#ccc';
-        button.title = 'Loading...';
+        button.title = 'Preparando…';
 
         try {
             if (!this._processing) return;
 
-            const audioUrl = await this.synthesize(text);
+            let audioUrl = null;
+            let viaDevice = this.useBrowserTTS;
+            if (!viaDevice) {
+                try {
+                    audioUrl = await this._synthOnce(text);
+                } catch (err) {
+                    // RUFFS: sin internet o la voz del servidor falló → la del
+                    // dispositivo, para que RUFFS no se quede mudo.
+                    if (!('speechSynthesis' in window)) throw err;
+                    console.warn('TTS del servidor falló; se usa la voz del dispositivo:', err && err.message);
+                    viaDevice = true;
+                }
+            }
 
             if (!this._processing) return;
 
             button.innerHTML = ICON_STOP;
             button.classList.remove('loading');
             button.classList.add('playing');
-            button.title = 'Stop';
+            button.title = 'Detener';
 
-            if (this.useBrowserTTS) {
+            if (viaDevice) {
                 const plainText = this.extractPlainText(text);
                 await this._playBrowser(plainText);
             } else {
@@ -381,7 +499,11 @@ class AITTSManager {
                 });
             }
         } finally {
-            if (resetFn) resetFn();
+            this.currentText = '';
+            // Una lectura en varias frases: el botón vuelve a ▶ al terminar la última.
+            if (resetFn && (item.last !== false || !this._processing)) resetFn();
+            // Terminó de decirlo entero (no se detuvo): avisar (modo conversación).
+            if (item.onDone && this._processing) { const cb = item.onDone; setTimeout(() => { try { cb(); } catch (_) {} }, 250); }
         }
     }
 
@@ -527,7 +649,7 @@ export function addAITTSButton(messageElement, text) {
     const playButton = document.createElement('button');
     playButton.className = 'ai-tts-button';
     playButton.type = 'button';
-    playButton.title = 'Read aloud';
+    playButton.title = 'Escuchar';
     playButton.innerHTML = ICON_PLAY;
     playButton.style.cssText = 'background:none;border:none;color:#6b7280;cursor:pointer;padding:2px 6px;border-radius:4px;transition:color .15s;line-height:1;display:inline-flex;align-items:center;';
 
@@ -540,20 +662,22 @@ export function addAITTSButton(messageElement, text) {
         playButton.innerHTML = ICON_PLAY;
         playButton.classList.remove('playing', 'loading');
         playButton.style.color = '#6b7280';
-        playButton.title = 'Read aloud';
+        playButton.title = 'Escuchar';
     }
 
     playButton.addEventListener('click', async (e) => {
         e.stopPropagation();
         const mgr = window.aiTTSManager;
 
-        if (mgr.isPlaying || mgr._processing) {
+        if (mgr.isPlaying || mgr._processing || playButton.classList.contains('loading')) {
             mgr.stop();
             resetButton();
             return;
         }
 
-        mgr.enqueue(text, playButton, resetButton);
+        // RUFFS: lo mismo que la lectura automática (resumen hablado si la
+        // respuesta es larga o trae tablas/código), no el texto entero.
+        mgr.speakMessage(text, playButton, resetButton);
     });
 
     actions.appendChild(playButton);

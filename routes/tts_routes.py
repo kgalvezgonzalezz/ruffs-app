@@ -73,8 +73,12 @@ def setup_tts_routes(tts_service):
                     detail={"message": "TTS service not available"}
                 )
             
+            # RUFFS: en un hilo — la síntesis tarda 1–3 s (o más con una API) y
+            # en el hilo principal dejaba a todo RUFFS esperando; además así la
+            # frase siguiente se prepara mientras suena la actual.
+            import asyncio as _aio
             if request.format == "base64":
-                audio_b64 = tts_service.synthesize_to_base64(request.text, provider=override_provider, voice=request.voice, speed=request.speed)
+                audio_b64 = await _aio.to_thread(tts_service.synthesize_to_base64, request.text, provider=override_provider, voice=request.voice, speed=request.speed)
                 if not audio_b64:
                     raise HTTPException(
                         status_code=500,
@@ -83,7 +87,9 @@ def setup_tts_routes(tts_service):
                 return {"audio": audio_b64}
             
             else:  # audio format
-                audio_data = tts_service.synthesize(
+                tts_service.last_error = ""
+                audio_data = await _aio.to_thread(
+                    tts_service.synthesize,
                     request.text,
                     provider=override_provider,
                     voice=request.voice,
@@ -91,8 +97,8 @@ def setup_tts_routes(tts_service):
                 )
                 if not audio_data:
                     raise HTTPException(
-                        status_code=500,
-                        detail={"message": "Synthesis failed"}
+                        status_code=502,
+                        detail={"message": tts_service.last_error or "No se pudo generar la voz"}
                     )
                 
                 # Detect format from magic bytes (MP3: ID3 tag or sync word ff e0+)
@@ -135,6 +141,13 @@ def setup_tts_routes(tts_service):
             elif provider == "elevenlabs":
                 voices = tts_service.list_elevenlabs_voices()
                 return {"provider": "elevenlabs", "voices": voices}
+            elif provider == "openrouter":
+                from src import openrouter_tts
+                import asyncio as _aio
+                models = await _aio.to_thread(openrouter_tts.catalog)
+                return {"provider": "openrouter", "models": models,
+                        "default_model": openrouter_tts.DEFAULT_MODEL,
+                        "configured": await _aio.to_thread(openrouter_tts.available)}
             else:
                 # Return all providers
                 result = {"edge_tts": tts_service.list_edge_voices()}

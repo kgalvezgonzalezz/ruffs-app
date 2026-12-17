@@ -1585,8 +1585,9 @@
                 <label class="settings-label">Provider</label>
                 <select id="set-ttsProviderSelect" class="settings-select">
                   <option value="disabled">Disabled</option>
-                  <option value="browser">Browser (built-in)</option>
-                  <option value="edge_tts">Edge TTS (Microsoft - Free)</option>
+                  <option value="edge_tts">Voz natural de Microsoft (gratis, recomendada)</option>
+                  <option value="browser">Voz del dispositivo (sin internet)</option>
+                  <option value="openrouter">OpenRouter (tu API key)</option>
                   <option value="elevenlabs">ElevenLabs</option>
                   <option value="local">Local (Kokoro-82M)</option>
                 </select>
@@ -1618,6 +1619,7 @@
                   <option value="2">2x</option>
                 </select>
               </div>
+              <div id="set-ttsOpenRouterNote" style="display:none;font-size:11px;color:color-mix(in srgb, var(--fg) 55%, transparent);">Usa la key de OpenRouter que ya tienes en RUFFS. Los modelos marcados «gratis» no cobran; los demás cobran por cada lectura según el precio de OpenRouter.</div>
               <button type="button" id="set-ttsPreviewBtn" class="admin-btn-sm" style="margin-top:4px;padding:5px 16px;font-size:12px;">Preview</button>
               <div id="set-ttsSettingsMsg" style="font-size:11px;color:color-mix(in srgb, var(--fg) 45%, transparent);"></div>
               <!-- Auto-play toggle (JARVIS mode) -->
@@ -1651,6 +1653,14 @@
               <div id="set-ttsWakeWordKeywordRow" style="display:flex;align-items:center;gap:0.5rem;margin-top:6px;">
                 <label style="font-size:12px;white-space:nowrap;">Keyword:</label>
                 <input type="text" id="set-ttsWakeWordKeyword" value="RUFFS" style="flex:1;padding:4px 8px;border-radius:4px;border:1px solid color-mix(in srgb, var(--fg) 20%, transparent);background:var(--bg);color:var(--fg);font-size:12px;">
+              </div>
+              <!-- RUFFS: modo conversación (como JARVIS) -->
+              <div id="set-ttsConversationRow" style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;padding-top:8px;border-top:1px solid color-mix(in srgb, var(--fg) 10%, transparent);">
+                <div>
+                  <div style="font-weight:500;font-size:13px;">Modo conversación</div>
+                  <div style="font-size:11px;color:color-mix(in srgb, var(--fg) 45%, transparent);">Si le hablas por voz, RUFFS te contesta en voz alta y después sigue escuchando unos segundos sin que repitas la palabra clave. Para interrumpirlo: toca el micrófono o Esc (en la app del teléfono, también diciendo la palabra clave).</div>
+                </div>
+                <label class="admin-switch"><input type="checkbox" id="set-ttsConversationToggle" checked><span class="admin-slider"></span></label>
               </div>
             </div>
           </div>

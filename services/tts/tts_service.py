@@ -5,6 +5,7 @@ import io
 import wave
 import logging
 import hashlib
+import re
 import httpx
 from pathlib import Path
 from typing import Optional, Dict, Any
@@ -41,6 +42,7 @@ class TTSService:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._kokoro = None  # lazy-init
         self._edge_tts = None  # lazy-init
+        self.last_error = ''
 
     # ── Settings ──
 
@@ -49,7 +51,7 @@ class TTSService:
         saved = load_settings()
         return {
             "tts_enabled": saved.get("tts_enabled", True),
-            "tts_provider": saved.get("tts_provider", "browser"),
+            "tts_provider": saved.get("tts_provider", "edge_tts"),
             "tts_model": saved.get("tts_model", "eleven_flash_v2_5"),
             "tts_voice": saved.get("tts_voice", "alloy"),
             "tts_speed": saved.get("tts_speed", "1"),
@@ -79,6 +81,9 @@ class TTSService:
             return bool(os.environ.get("ELEVENLABS_API_KEY"))
         if provider.startswith("endpoint:"):
             return True  # assume reachable; errors surface at synthesis time
+        if provider == "openrouter":
+            from src import openrouter_tts
+            return openrouter_tts.available()
         return False
 
     # ── Cache ──
@@ -260,6 +265,9 @@ class TTSService:
         elif _provider == "edge_tts":
             edge = self._get_edge_tts()
             if edge and edge.available:
+                # Una voz que no es de Edge (quedó de otro proveedor) → la natural por defecto.
+                if not re.match(r"^[a-z]{2,3}-[A-Za-z]{2,4}-\w+Neural$", _voice or ""):
+                    _voice = "es-CL-CatalinaNeural"
                 audio_data = edge.synthesize(text, _voice, _speed)
             else:
                 logger.warning("Edge TTS not available")
@@ -269,6 +277,16 @@ class TTSService:
         elif _provider.startswith("endpoint:"):
             endpoint_id = _provider.split(":", 1)[1]
             audio_data = self._synthesize_api(text, endpoint_id, model, _voice, _speed)
+        elif _provider == "openrouter":
+            # RUFFS: voz con tu API key de OpenRouter (src/openrouter_tts.py).
+            from src import openrouter_tts
+            _or_model = model if "/" in (model or "") else ""
+            try:
+                audio_data = openrouter_tts.synthesize(text, _or_model, _voice, _speed)
+            except openrouter_tts.OpenRouterTTSError as e:
+                logger.warning(f"OpenRouter TTS: {e}")
+                self.last_error = str(e)
+                return None
         else:
             logger.error(f"Unknown TTS provider: {_provider}")
             return None
@@ -300,7 +318,12 @@ class TTSService:
         cache_files = list(self.cache_dir.glob("*.wav")) + list(self.cache_dir.glob("*.mp3"))
         cache_size = sum(f.stat().st_size for f in cache_files)
 
-        is_available = self.available and tts_enabled
+        # RUFFS: Edge elegido pero sin instalar (actualización a medias) → la voz
+        # del dispositivo, en vez de dejar a RUFFS mudo y sin botón ▶.
+        if provider == "edge_tts" and tts_enabled and not self.available:
+            provider = "browser"
+            settings = dict(settings, tts_voice="")
+        is_available = (self.available or provider == "browser") and tts_enabled
         stats = {
             "available": is_available,
             "ready": is_available,
@@ -328,8 +351,28 @@ class TTSService:
             stats["model"] = "Browser (Web Speech API)"
         elif provider.startswith("endpoint:"):
             stats["endpoint_id"] = provider.split(":", 1)[1]
+        elif provider == "openrouter":
+            stats["model"] = settings["tts_model"] if "/" in (settings["tts_model"] or "") else "OpenRouter"
 
         return stats
+
+
+# Voz de respaldo (mismo idioma) si la elegida falla en el servicio de Edge.
+_EDGE_BACKUPS = {
+    "es-CL-CatalinaNeural": "es-CL-LorenzoNeural", "es-CL-LorenzoNeural": "es-CL-CatalinaNeural",
+    "es-MX-DaliaNeural": "es-MX-JorgeNeural", "es-MX-JorgeNeural": "es-MX-DaliaNeural",
+}
+
+
+def _edge_backup_voice(voice: str) -> str:
+    voice = voice or ""
+    if voice in _EDGE_BACKUPS:
+        return _EDGE_BACKUPS[voice]
+    if voice.startswith("es-"):
+        return "es-MX-DaliaNeural"
+    if voice.startswith("en-"):
+        return "en-US-AriaNeural"
+    return ""
 
 
 class EdgeTTSProvider:
@@ -376,30 +419,41 @@ class EdgeTTSProvider:
         import asyncio, threading, time
         result = {'data': None, 'error': None, 'done': False}
 
-        async def _run():
-            try:
-                result['data'] = await self.synthesize_async(text, voice, speed)
-            except Exception as ex:
-                result['error'] = ex
-            finally:
-                result['done'] = True
+        # RUFFS: el servicio gratuito de Edge a veces corta una petición
+        # («closed the connection before sending any audio»). Se reintenta una
+        # vez y después con otra voz del mismo idioma, antes de rendirse.
+        for attempt, v in enumerate([voice, voice, _edge_backup_voice(voice)]):
+            if not v or (attempt == 2 and v == voice):
+                continue
+            result.update(data=None, error=None, done=False)
+            voice_now = v
 
-        def _thread_run():
-            new_loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(new_loop)
-            try:
-                new_loop.run_until_complete(_run())
-            finally:
-                new_loop.close()
+            async def _run_v(v=voice_now):
+                try:
+                    result['data'] = await self.synthesize_async(text, v, speed)
+                except Exception as ex:
+                    result['error'] = ex
+                finally:
+                    result['done'] = True
 
-        t = threading.Thread(target=_thread_run, daemon=True)
-        t.start()
-        t.join(timeout=60)
+            def _thread_v():
+                new_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(new_loop)
+                try:
+                    new_loop.run_until_complete(_run_v())
+                finally:
+                    new_loop.close()
 
+            t = threading.Thread(target=_thread_v, daemon=True)
+            t.start()
+            t.join(timeout=30)
+            if result['data']:
+                if attempt:
+                    logger.info(f'Edge TTS: funcionó al reintentar ({voice_now})')
+                return result['data']
         if result['error']:
             logger.error(f'Edge TTS synthesis error: {result["error"]}')
-            return None
-        return result['data']
+        return None
 class _KokoroPipeline:
     """Encapsulates the Kokoro-82M local GPU pipeline."""
 

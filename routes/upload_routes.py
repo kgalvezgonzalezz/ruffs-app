@@ -39,12 +39,15 @@ def setup_upload_routes(upload_handler):
         if recent_uploads >= upload_handler.max_concurrent_uploads:
             raise HTTPException(
                 status_code=429,
-                detail=f"Maximum concurrent uploads ({upload_handler.max_concurrent_uploads}) exceeded"
+                detail="Hay demasiadas subidas seguidas; espera unos segundos y vuelve a intentarlo"
             )
         
+        owner = get_current_user(request)
         for u in files:
             try:
-                meta = upload_handler.save_upload(u, client_ip, owner=get_current_user(request))
+                # RUFFS: en un hilo — calcular el hash y copiar un archivo de
+                # cientos de MB bloquearía a todo RUFFS mientras tanto.
+                meta = await asyncio.to_thread(upload_handler.save_upload, u, client_ip, owner)
                 out.append({
                     "id": meta["id"],
                     "name": meta["name"],
@@ -63,7 +66,7 @@ def setup_upload_routes(upload_handler):
                 continue
         
         if not out:
-            raise HTTPException(500, "All file uploads failed")
+            raise HTTPException(500, "No se pudo guardar ningún archivo en el servidor")
             
         return {"files": out}
     
@@ -83,6 +86,12 @@ def setup_upload_routes(upload_handler):
         except Exception as e:
             logger.error(f"Failed to get upload stats: {e}")
             raise HTTPException(500, "Failed to get upload statistics")
+
+    @router.get("/limits")
+    async def upload_limits(request: Request):
+        """RUFFS: el límite por archivo, para avisar ANTES de subir."""
+        get_current_user(request)
+        return {"max_bytes": upload_handler.max_upload_size}
 
     @router.get("/{file_id}")
     async def download_file(request: Request, file_id: str, thumb: int = 0):

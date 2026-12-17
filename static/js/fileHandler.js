@@ -135,10 +135,69 @@ export function removePending(idx) {
   renderAttachStrip();
 }
 
+// RUFFS: error de subida con un mensaje en español para la persona.
+export class UploadError extends Error {
+  constructor(message, aborted = false) { super(message); this.name = 'UploadError'; this.aborted = !!aborted; }
+}
+
+function _mb(bytes) {
+  const mb = (bytes || 0) / 1048576;
+  return mb >= 1024 ? (mb / 1024).toFixed(1).replace('.', ',') + ' GB'
+    : (mb >= 10 ? Math.round(mb) : mb.toFixed(1).replace('.', ',')) + ' MB';
+}
+
+let _maxUploadBytes = null;
+/** Límite de subida del servidor (se pide una vez; 0 = desconocido). */
+export async function getMaxUploadBytes() {
+  if (_maxUploadBytes !== null) return _maxUploadBytes;
+  try {
+    const r = await fetch(`${API_BASE}/api/upload/limits`, { credentials: 'same-origin' });
+    const j = r.ok ? await r.json() : {};
+    _maxUploadBytes = Number(j.max_bytes) || 0;
+  } catch (_) { return 0; }
+  return _maxUploadBytes;
+}
+
+// Subida con progreso real (fetch no informa del avance al subir). El total
+// de la petición incluye las cabeceras del formulario: el avance se reparte
+// entre los archivos según su tamaño.
+function _xhrUpload(fd, { onProgress, signal, sizes }) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}/api/upload`);
+    xhr.withCredentials = true;
+    const sum = sizes.reduce((a, b) => a + b, 0) || 1;
+    const report = (loaded, total, phase) => {
+      if (!onProgress) return;
+      const done = Math.min(1, total ? loaded / total : 0) * sum;
+      let off = 0;
+      const perFile = sizes.map(s => { const p = s ? Math.max(0, Math.min(1, (done - off) / s)) : (done >= off ? 1 : 0); off += s; return p; });
+      try { onProgress({ perFile, loaded: done, total: sum, phase, sizes }); } catch (_) {}
+    };
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) report(e.loaded, e.total, e.loaded >= e.total ? 'processing' : 'uploading'); };
+    // Todo enviado: el servidor aún guarda el archivo (ruedita llena, «Preparando…»).
+    xhr.upload.onload = () => report(1, 1, 'processing');
+    xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, text: xhr.responseText });
+    xhr.onerror = () => reject(new UploadError('se cortó la conexión con RUFFS'));
+    xhr.onabort = () => reject(new UploadError('subida cancelada', true));
+    if (signal) {
+      if (signal.aborted) { reject(new UploadError('subida cancelada', true)); return; }
+      signal.addEventListener('abort', () => { try { xhr.abort(); } catch (_) {} }, { once: true });
+    }
+    report(0, 1, 'uploading');
+    xhr.send(fd);
+  });
+}
+
 /**
- * Upload all pending files to server
+ * Upload all pending files to server.
+ * opts.onProgress({perFile, loaded, total, phase}) — avance para la ruedita.
+ * opts.signal — AbortSignal para cancelar la subida.
+ * opts.strict — lanzar UploadError en vez de devolver [] (el chat no debe
+ *               enviar el mensaje sin los archivos).
  */
-export async function uploadPending() {
+export async function uploadPending(opts = {}) {
+  const { onProgress = null, signal = null, strict = false } = opts || {};
   if (pendingFiles.length === 0) return [];
 
   // The message bubble is shown immediately, but the upload can take a moment —
@@ -164,12 +223,18 @@ export async function uploadPending() {
 
   const fd = new FormData();
   pendingFiles.forEach(f => fd.append('files', f, f.name || 'paste.png'));
+  const sizes = pendingFiles.map(f => f.size || 0);
+  const names = pendingFiles.map(f => f.name || 'archivo');
 
   try {
-    const res = await fetch(`${API_BASE}/api/upload`, {
-      method: 'POST',
-      body: fd
-    });
+    // RUFFS: archivos demasiado grandes se avisan ANTES de subirlos (el
+    // servidor solo los rechazaría después de recibirlos enteros).
+    const maxBytes = await getMaxUploadBytes();
+    const big = maxBytes ? pendingFiles.find(f => (f.size || 0) > maxBytes) : null;
+    if (big) {
+      throw new UploadError(`«${big.name}» pesa ${_mb(big.size)} y el límite es ${_mb(maxBytes)}`);
+    }
+    const res = await _xhrUpload(fd, { onProgress, signal, sizes });
     if (!res.ok) {
       // Surface the failure instead of swallowing it. Previously a non-OK
       // response (e.g. 429 rate limit, 413 too large) was ignored: the files
@@ -177,11 +242,11 @@ export async function uploadPending() {
       // "didn't even see them" (issue #1346). Show the server's reason and keep
       // pendingFiles so the strip re-renders for a retry (see finally below).
       let detail = '';
-      try { const e = await res.json(); detail = e.detail || e.error || ''; } catch (_) {}
-      _showToast('Upload failed' + (detail ? ': ' + detail : ` (HTTP ${res.status})`));
-      return [];
+      try { const e = JSON.parse(res.text || '{}'); detail = e.detail || e.error || ''; } catch (_) {}
+      throw new UploadError(detail ? String(detail) : `el servidor respondió ${res.status}`);
     }
-    const data = await res.json();
+    if (onProgress) { try { onProgress({ perFile: sizes.map(() => 1), loaded: 1, total: 1, phase: 'done', sizes, names }); } catch (_) {} }
+    const data = JSON.parse(res.text || '{}');
     uploaded = (data.files || []);
     pendingFiles = [];          // clear only on success
     // Stash the full meta (incl. width/height for images) on the module so
@@ -189,6 +254,12 @@ export async function uploadPending() {
     // returned shape as `ids` for backward-compatibility with existing call sites.
     _lastUploadedMeta = uploaded;
     return uploaded.map(x => x.id);
+  } catch (e) {
+    const err = e instanceof UploadError ? e : new UploadError(e && e.name === 'AbortError'
+      ? 'subida cancelada' : 'se cortó la conexión con RUFFS', e && e.name === 'AbortError');
+    if (strict) throw err;
+    if (!err.aborted) _showToast('No se pudo subir: ' + err.message);
+    return [];
   } finally {
     _uploadSpinners.forEach(sp => { try { sp.stop && sp.stop(); } catch (_) {} });
     _uploadSpinners = [];
@@ -286,6 +357,8 @@ const fileHandlerModule = {
   getPendingRaw,
   clearPending,
   getLastUploadedMeta,
+  getMaxUploadBytes,
+  UploadError,
 };
 
 export default fileHandlerModule;

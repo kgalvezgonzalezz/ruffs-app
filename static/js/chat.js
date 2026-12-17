@@ -442,6 +442,9 @@ import createResearchSynapse from './researchSynapse.js';
 
     const el = uiModule.el;
     const msg = el('message').value;
+    // RUFFS: ¿llegó por voz? (modo conversación: se contesta en voz alta y
+    // después RUFFS sigue escuchando sin repetir la palabra clave).
+    const _fromVoice = !!(window.ruffsVoice && window.ruffsVoice.takeVoiceTurn && window.ruffsVoice.takeVoiceTurn());
     // Allow empty text when a regen carries over the original message's
     // attachment ids — a photo-only message still has something to send.
     if (!msg.trim() && !fileHandlerModule.getPendingCount() && !(_pendingRegenAttachments && _pendingRegenAttachments.length)) { _releaseSendFlag(); return; }
@@ -652,11 +655,47 @@ import createResearchSynapse from './researchSynapse.js';
         } catch {}
       }
 
+      // RUFFS: RUFFS no empieza a responder hasta que los archivos están
+      // enteros en el servidor. Antes, si la subida fallaba (p. ej. un mp3 de
+      // 40 MB con el límite de 10 MB), el mensaje se enviaba igual sin el
+      // archivo y RUFFS nunca lo encontraba. Ahora la burbuja muestra una
+      // ruedita con el avance, «detener» cancela la subida y, si falla, el
+      // mensaje NO se envía: el texto vuelve al cuadro y el archivo queda
+      // adjunto para reintentar.
       let ids = [];
-      try {
-        ids = await fileHandlerModule.uploadPending();
-      } catch(e) {
-        console.error('upload failed', e);
+      if (fileHandlerModule.getPendingCount()) {
+        const _upAbort = new AbortController();
+        _upAbort._reason = 'upload';
+        currentAbort = _upAbort;
+        let _upErr = null;
+        try {
+          ids = await fileHandlerModule.uploadPending({
+            strict: true,
+            signal: _upAbort.signal,
+            onProgress: (p) => { if (_userMsgEl) chatRenderer.setUploadProgress(_userMsgEl, p); },
+          });
+        } catch (e) {
+          _upErr = e;
+        }
+        if (currentAbort === _upAbort) currentAbort = null;
+        if (_userMsgEl) chatRenderer.clearUploadProgress(_userMsgEl);
+        if (_upErr || _upAbort.signal.aborted) {
+          console.warn('upload failed', _upErr);
+          if (_userMsgEl) _userMsgEl.remove();
+          try { messageInput.removeAttribute('readonly'); } catch (_) {}
+          if (!messageInput.value.trim()) {
+            messageInput.value = msg;
+            messageInput.dispatchEvent(new Event('input'));
+          }
+          _pendingRegenAttachments = null;
+          const _cancelled = _upAbort.signal.aborted || (_upErr && _upErr.aborted);
+          const _why = _cancelled ? 'Subida cancelada.' : `No se pudo subir el archivo: ${(_upErr && _upErr.message) || 'error desconocido'}.`;
+          const _note = _why + ' Tu mensaje no se envió: el texto y el archivo siguen en el cuadro para que lo intentes de nuevo.';
+          if (_cancelled) uiModule.showToast?.(_note, 5000);
+          else if (uiModule.showError) uiModule.showError(_note);
+          else uiModule.showToast?.(_note, 8000);
+          return;   // el finally de abajo deja el botón y el cuadro como estaban
+        }
       }
 
       // Carry over the original message's file-ids on a regenerate so the new
@@ -2650,7 +2689,16 @@ import createResearchSynapse from './researchSynapse.js';
           addAITTSButton(footerTarget, accumulated);
         }
         // TTS auto-play: streaming mode flushes remaining text, non-streaming enqueues full message
-        if (accumulated && window.aiTTSManager && window.aiTTSManager.autoPlay) {
+        const _convo = _fromVoice && !!(window.ruffsVoice && window.ruffsVoice.conversationOn && window.ruffsVoice.conversationOn());
+        const _afterSpeak = _convo ? () => { try { window.ruffsVoice.afterSpokenReply(); } catch (_) {} } : null;
+        if (_convo && accumulated && window.aiTTSManager && !(footerTarget.querySelector('.ai-tts-button') || holder.querySelector('.ai-tts-button'))) {
+          // Sin botón ▶ (p. ej. la lectura está apagada): igual se responde en voz.
+          const _ft = (typeof roundText === 'string' && roundText.trim()) ? roundText : accumulated;
+          window.aiTTSManager.speakFinal(_ft, null, null, { force: true, onDone: _afterSpeak });
+        } else if (_convo && !accumulated && _afterSpeak) {
+          _afterSpeak();
+        }
+        if (accumulated && window.aiTTSManager && (window.aiTTSManager.autoPlay || _convo)) {
           // RUFFS: en modo agente el botón de leer va en la última burbuja
           // (footerTarget), no en la primera: antes no se leía nada.
           const ttsBtn = footerTarget.querySelector('.ai-tts-button') || holder.querySelector('.ai-tts-button');
@@ -2678,7 +2726,7 @@ import createResearchSynapse from './researchSynapse.js';
               // Solo la respuesta final: en modo agente, la última ronda (sin las
               // notas intermedias «voy a buscar…»); si viene vacía, todo el texto.
               const _finalText = (typeof roundText === 'string' && roundText.trim()) ? roundText : accumulated;
-              window.aiTTSManager.speakFinal(_finalText, ttsBtn, resetFn);
+              window.aiTTSManager.speakFinal(_finalText, ttsBtn, resetFn, { force: _convo, onDone: _afterSpeak });
             }
           }
         }
@@ -3011,6 +3059,12 @@ import createResearchSynapse from './researchSynapse.js';
   // the server run — otherwise closing the tab would kill the background task,
   // defeating the whole point. Only the Stop button cancels the server run.
   export function abortCurrentRequest(stopServer = false) {
+    // RUFFS: solo se estaba subiendo el archivo — el chat aún no empezó en el
+    // servidor; avisarle «detener» dejaría un «Cancelado» fantasma en el historial.
+    if (currentAbort && currentAbort._reason === 'upload') {
+      currentAbort.abort();
+      return;
+    }
     if (currentAbort) {
       currentAbort.abort();
       // Don't set to null here - let catch block handle it

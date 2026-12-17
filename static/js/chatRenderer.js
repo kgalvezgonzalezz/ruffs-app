@@ -230,6 +230,76 @@ export function updateMessageAttachments(msgWrap, attachments) {
   else body.appendChild(fresh);
 }
 
+// ── RUFFS: progreso de subida en la burbuja enviada ─────────────────────────
+// Cada adjunto lleva una ruedita que se llena según lo subido; debajo, una
+// línea con «Subiendo 12 de 40 MB · 30 %». RUFFS no empieza a responder hasta
+// que el archivo está entero en el servidor.
+const _RING_R = 15.5;
+const _RING_C = 2 * Math.PI * _RING_R;
+
+function _fmtMB(bytes) {
+  const mb = (bytes || 0) / 1048576;
+  if (mb >= 1024) return (mb / 1024).toFixed(1).replace('.', ',') + ' GB';
+  return (mb >= 10 ? String(Math.round(mb)) : mb.toFixed(1).replace('.', ',')) + ' MB';
+}
+
+function _uploadRing(item) {
+  let ring = item.querySelector(':scope > .att-up');
+  if (ring) return ring;
+  ring = document.createElement('span');
+  ring.className = 'att-up';
+  ring.setAttribute('role', 'progressbar');
+  ring.setAttribute('aria-valuemin', '0');
+  ring.setAttribute('aria-valuemax', '100');
+  ring.innerHTML = `<svg viewBox="0 0 36 36" aria-hidden="true"><circle class="att-up-bg" cx="18" cy="18" r="${_RING_R}"/>`
+    + `<circle class="att-up-fg" cx="18" cy="18" r="${_RING_R}" stroke-dasharray="${_RING_C.toFixed(2)}" stroke-dashoffset="${_RING_C.toFixed(2)}"/></svg>`
+    + '<span class="att-up-pct">0%</span>';
+  item.appendChild(ring);
+  return ring;
+}
+
+/** p = {perFile:[0..1], loaded, total, phase: uploading|processing|done}. */
+export function setUploadProgress(msgWrap, p) {
+  if (!msgWrap || !p) return;
+  const body = msgWrap.querySelector('.body') || msgWrap;
+  const wrap = body.querySelector('.attach-cards');
+  if (!wrap) return;
+  wrap.classList.add('att-uploading');
+  const items = Array.from(wrap.children);
+  items.forEach((item, i) => {
+    const frac = Math.max(0, Math.min(1, (p.perFile || [])[i] ?? 0));
+    const ring = _uploadRing(item);
+    const pct = Math.floor(frac * 100);
+    ring.querySelector('.att-up-fg').setAttribute('stroke-dashoffset', (_RING_C * (1 - frac)).toFixed(2));
+    ring.querySelector('.att-up-pct').textContent = pct + '%';
+    ring.setAttribute('aria-valuenow', String(pct));
+    ring.classList.toggle('att-up-full', frac >= 1);
+  });
+  let status = body.querySelector('.att-up-status');
+  if (!status) {
+    status = document.createElement('div');
+    status.className = 'att-up-status';
+    status.setAttribute('aria-live', 'polite');
+    wrap.after(status);
+  }
+  const total = p.total || 0;
+  if (p.phase === 'processing' || p.phase === 'done') {
+    status.textContent = 'Archivo recibido. Preparándolo para RUFFS…';
+  } else {
+    const pct = total ? Math.floor((p.loaded / total) * 100) : 0;
+    status.textContent = total > 1048576
+      ? `Subiendo ${_fmtMB(p.loaded)} de ${_fmtMB(total)} · ${pct}%`
+      : `Subiendo… ${pct}%`;
+  }
+}
+
+/** Quita las rueditas (subida terminada). */
+export function clearUploadProgress(msgWrap) {
+  if (!msgWrap) return;
+  msgWrap.querySelectorAll('.att-up, .att-up-status').forEach(n => n.remove());
+  msgWrap.querySelectorAll('.att-uploading').forEach(n => n.classList.remove('att-uploading'));
+}
+
 // Quick full-size preview when the user taps a chat photo thumbnail. Just an
 // overlay with the original image centered — no Gallery panel, no editor.
 function _openImageLightbox(att) {
@@ -2532,6 +2602,8 @@ const chatRenderer = {
   displayMetrics,
   addMessage,
   updateMessageAttachments,
+  setUploadProgress,
+  clearUploadProgress,
 };
 
 export default chatRenderer;

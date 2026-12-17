@@ -12655,6 +12655,50 @@ mark.doc-find-mark.current {
   font-size: 11px;
   white-space: nowrap;
 }
+/* RUFFS: progreso de subida en la burbuja enviada (ruedita que se llena) */
+.attach-cards.att-uploading .attach-card,
+.attach-cards.att-uploading .attach-image-preview { position: relative; }
+.att-up {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+.attach-image-preview > .att-up {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg, #000) 70%, transparent);
+  z-index: 2;
+}
+.att-up svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.att-up-bg { fill: none; stroke: color-mix(in srgb, var(--fg) 16%, transparent); stroke-width: 3.2; }
+.att-up-fg {
+  fill: none;
+  stroke: var(--color-accent, var(--accent, #00aaff));
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.25s ease-out;
+}
+.att-up-pct { position: relative; font-size: 8.5px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.attach-image-preview > .att-up .att-up-pct { font-size: 11px; }
+/* Llena: el servidor aún prepara el archivo → gira suavemente. */
+.att-up.att-up-full svg { animation: att-up-spin 1.1s linear infinite; }
+.att-up.att-up-full .att-up-fg { stroke-dasharray: 70 100; }
+@keyframes att-up-spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+.att-up-status { margin-top: 4px; font-size: 11.5px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .att-up-fg { transition: none; }
+  .att-up.att-up-full svg { animation: none; }
+}
 /* Import prompt banner (above chatbar) */
 .import-prompt-banner {
   display: flex;

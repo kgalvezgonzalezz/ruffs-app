@@ -847,10 +847,12 @@ async function initTtsSettings() {
   var wakeWordInput = el('set-ttsWakeWordKeyword');
   var wakeWordRow = el('set-ttsWakeWordRow');
   var wakeWordKeywordRow = el('set-ttsWakeWordKeywordRow');
+  var conversationToggle = el('set-ttsConversationToggle');
   var providerRow = el('set-ttsProviderRow');
 
   function isEndpoint() { return provSel.value.startsWith('endpoint:'); }
-  function getModel() { return isEndpoint() ? modelSelect.value : modelInput.value; }
+  function isOpenRouter() { return provSel.value === 'openrouter'; }
+  function getModel() { return (isEndpoint() || isOpenRouter()) ? modelSelect.value : modelInput.value; }
   function getVoice() {
     if (isEndpoint()) return voiceSelect.value;
     // For providers that use a dropdown (edge_tts, elevenlabs), read from voiceSelect
@@ -858,9 +860,63 @@ async function initTtsSettings() {
     return voiceInput.value;
   }
 
+  // RUFFS: voz con la key de OpenRouter — modelos y voces de su catálogo.
+  var _orModels = null;
+  async function loadOpenRouterModels() {
+    if (!_orModels) {
+      try {
+        var r = await fetch('/api/tts/voices?provider=openrouter', { credentials: 'same-origin' });
+        var j = r.ok ? await r.json() : {};
+        _orModels = { list: j.models || [], def: j.default_model || '', configured: j.configured !== false };
+      } catch (e) { _orModels = { list: [], def: '', configured: false }; }
+    }
+    var saved = (settings && settings.tts_provider === 'openrouter' && settings.tts_model) || modelSelect.value;
+    modelSelect.innerHTML = '';
+    if (!_orModels.configured) {
+      var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Primero agrega tu key de OpenRouter en Modelos';
+      modelSelect.appendChild(o0);
+    }
+    var free = document.createElement('optgroup'); free.label = 'Gratis';
+    var paid = document.createElement('optgroup'); paid.label = 'De pago (cobra OpenRouter)';
+    _orModels.list.forEach(function(m) {
+      var o = document.createElement('option'); o.value = m.id;
+      o.textContent = m.name.replace(/\s*\(free\)\s*$/i, '') + (m.clone ? ' · clona voces' : '');
+      o.title = m.description || '';
+      (m.free ? free : paid).appendChild(o);
+    });
+    if (free.children.length) modelSelect.appendChild(free);
+    if (paid.children.length) modelSelect.appendChild(paid);
+    var ids = _orModels.list.map(function(m) { return m.id; });
+    modelSelect.value = ids.indexOf(saved) !== -1 ? saved : (ids.indexOf(_orModels.def) !== -1 ? _orModels.def : (ids[0] || ''));
+    fillOpenRouterVoices();
+  }
+  function fillOpenRouterVoices() {
+    var m = (_orModels && _orModels.list || []).find(function(x) { return x.id === modelSelect.value; });
+    var savedVoice = (settings && settings.tts_provider === 'openrouter' && settings.tts_voice) || '';
+    if (m && m.voices && m.voices.length) {
+      voiceSelect.innerHTML = '';
+      m.voices.forEach(function(v) { var o = document.createElement('option'); o.value = v; o.textContent = v; voiceSelect.appendChild(o); });
+      voiceSelect.value = m.voices.indexOf(savedVoice) !== -1 ? savedVoice : m.voices[0];
+      voiceSelect.style.display = ''; voiceInput.style.display = 'none';
+    } else {
+      // Modelos sin lista de voces (p. ej. Fish Audio): su voz por defecto o un id de voz.
+      voiceSelect.style.display = 'none'; voiceInput.style.display = '';
+      voiceInput.placeholder = 'Voz por defecto (o el id de una voz)';
+      voiceInput.value = savedVoice && savedVoice !== 'alloy' ? savedVoice : '';
+    }
+  }
+
   function updateVisibility() {
     var prov = provSel.value;
-    modelRow.style.display = prov.startsWith('endpoint:') ? 'flex' : 'none';
+    modelRow.style.display = (prov.startsWith('endpoint:') || prov === 'openrouter') ? 'flex' : 'none';
+    var orNote = el('set-ttsOpenRouterNote');
+    if (orNote) orNote.style.display = prov === 'openrouter' ? '' : 'none';
+    if (prov === 'openrouter') {
+      modelSelect.style.display = ''; modelInput.style.display = 'none';
+      voiceRow.style.display = 'flex'; speedRow.style.display = 'flex';
+      loadOpenRouterModels();
+      return;
+    }
     voiceRow.style.display = prov === 'disabled' ? 'none' : 'flex';
     speedRow.style.display = prov === 'disabled' ? 'none' : 'flex';
     // For edge_tts, load voices dynamically on first visibility
@@ -906,6 +962,7 @@ async function initTtsSettings() {
     if (autoPlayMode) autoPlayMode.value = settings.tts_auto_play_mode || 'smart';
     syncAutoPlayModeRow();
     if (wakeWordToggle) wakeWordToggle.checked = settings.tts_wake_word_enabled === true;
+    if (conversationToggle) conversationToggle.checked = settings.tts_conversation_mode !== false;
     if (wakeWordInput && settings.tts_wake_word) wakeWordInput.value = settings.tts_wake_word;
     // Sync wake-word detector enabled state
     if (window.wakeWordDetector) {
@@ -927,7 +984,7 @@ async function initTtsSettings() {
   async function saveTTS() {
     try {
       await fetch('/api/auth/settings', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tts_enabled: ttsEnabledToggle ? ttsEnabledToggle.checked : true, tts_provider: provSel.value, tts_model: getModel() || 'tts-1', tts_voice: getVoice() || (provSel.value === 'edge_tts' ? 'es-CL-CatalinaNeural' : (provSel.value === 'browser' ? '' : 'alloy')), tts_speed: speedSelect.value || '1', tts_auto_play: autoPlayToggle ? autoPlayToggle.checked : false, tts_auto_play_mode: autoPlayMode ? autoPlayMode.value : 'smart', tts_wake_word_enabled: wakeWordToggle ? wakeWordToggle.checked : false, tts_wake_word: wakeWordInput ? wakeWordInput.value : 'RUFFS' }) });
+        body: JSON.stringify({ tts_enabled: ttsEnabledToggle ? ttsEnabledToggle.checked : true, tts_provider: provSel.value, tts_model: getModel() || 'tts-1', tts_voice: getVoice() || (provSel.value === 'edge_tts' ? 'es-CL-CatalinaNeural' : ((provSel.value === 'browser' || provSel.value === 'openrouter') ? '' : 'alloy')), tts_speed: speedSelect.value || '1', tts_auto_play: autoPlayToggle ? autoPlayToggle.checked : false, tts_auto_play_mode: autoPlayMode ? autoPlayMode.value : 'smart', tts_wake_word_enabled: wakeWordToggle ? wakeWordToggle.checked : false, tts_wake_word: wakeWordInput ? wakeWordInput.value : 'RUFFS', tts_conversation_mode: conversationToggle ? conversationToggle.checked : true }) });
       ttsMsg.textContent = 'Saved'; ttsMsg.style.color = 'var(--fg)'; setTimeout(() => { ttsMsg.textContent = ''; }, 2000);
       if (window.aiTTSManager) window.aiTTSManager.checkAvailability();
     } catch (e) { ttsMsg.textContent = 'Failed to save'; ttsMsg.style.color = 'var(--red)'; }
@@ -1026,13 +1083,32 @@ async function initTtsSettings() {
   provSel.addEventListener('change', function() {
     var prov = provSel.value;
     if (prov === 'local') { voiceInput.value = 'af_heart'; }
-    else if (prov === 'edge_tts') { loadEdgeTtsVoices().then(function() { if (voiceSelect.options.length > 0 && !voiceSelect.value) voiceSelect.value = voiceSelect.options[0].value; }); }
+    else if (prov === 'edge_tts') {
+      // Guardar cuando la lista de voces de Edge ya está (si no, se guardaba la
+      // voz del proveedor anterior, p. ej. «Zephyr» de Gemini).
+      voiceSelect.innerHTML = '';
+      updateVisibility();
+      loadEdgeTtsVoices().then(function() {
+        if (!/^[a-z]{2,3}-[A-Za-z]{2,4}-/.test(voiceSelect.value || '')) voiceSelect.value = 'es-CL-CatalinaNeural';
+        saveTTS();
+      });
+      return;
+    }
     else if (isEndpoint()) { voiceSelect.value = 'alloy'; modelSelect.value = 'tts-1'; }
     else if (prov === 'browser') { voiceInput.value = ''; voiceInput.placeholder = 'OS default voice'; }
+    else if (prov === 'openrouter') {
+      updateVisibility();
+      // Guardar cuando el modelo y la voz ya están elegidos.
+      setTimeout(function wait(n) { if (_orModels || n > 40) saveTTS(); else setTimeout(function() { wait((n || 0) + 1); }, 100); }, 100);
+      return;
+    }
     updateVisibility();
     saveTTS();
   });
-  modelSelect.addEventListener('change', saveAndClearCache);
+  modelSelect.addEventListener('change', function() {
+    if (isOpenRouter()) fillOpenRouterVoices();
+    saveAndClearCache();
+  });
   modelInput.addEventListener('change', saveTTS);
   voiceSelect.addEventListener('change', function() {
     if (provSel.value === 'browser' && window.aiTTSManager) window.aiTTSManager.browserVoice = voiceSelect.value || '';
@@ -1071,6 +1147,14 @@ async function initTtsSettings() {
     });
   }
 
+  // Modo conversación
+  if (conversationToggle) {
+    conversationToggle.addEventListener('change', function() {
+      if (window.ruffsVoice) window.ruffsVoice.configure({ conversation: conversationToggle.checked });
+      saveTTS();
+    });
+  }
+
   // Wake-word keyword input
   if (wakeWordInput) {
     wakeWordInput.addEventListener('change', function() {
@@ -1103,6 +1187,8 @@ async function initTtsSettings() {
         var _pv = prov === 'browser' && window.speechSynthesis
           ? window.speechSynthesis.getVoices().find(function(v) { return v.name === getVoice(); }) : null;
         var _pl = ((_pv && _pv.lang) || (prov === 'browser' && !getVoice() ? navigator.language : '') || '').slice(0, 2).toLowerCase();
+        // Voces de Edge («es-CL-…») y de OpenRouter: el idioma de la voz o el de la interfaz.
+        if (!_pl) _pl = (/^[a-z]{2}-[A-Z]{2}-/.test(getVoice() || '') ? getVoice() : (document.documentElement.lang || navigator.language || '')).slice(0, 2).toLowerCase();
         if (_pl === 'es') testText = 'Hola, soy RUFFS. Así suena esta voz.';
         else if (_pl === 'pt') testText = 'Olá, eu sou o RUFFS. É assim que esta voz soa.';
         // RUFFS: que la voz lo pronuncie como palabra, no letra a letra (Android).

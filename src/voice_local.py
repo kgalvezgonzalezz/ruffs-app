@@ -55,6 +55,19 @@ KEYWORD_ALIASES = {
     "odysseus": ["odiseo", "ulises", "odysseus"],
 }
 
+# RUFFS: palabras reales que contienen el sonido de la clave. Van en la
+# gramática para que «Rafael» o «el tráfico» se reconozcan como lo que son y
+# no como «raf» (visto en pruebas: confianza 1,0 → RUFFS se activaba solo).
+KEYWORD_DECOYS = {
+    # Solo palabras que no puedan tragarse un «Ruffs» de verdad (con «jirafa»
+    # se perdía «Oye Ruffs»); las demás («jirafa», «garrafa») las descarta la
+    # confirmación con el reconocedor libre.
+    "ruffs": ["rafael", "tráfico", "gráfico", "gráfica", "párrafo", "rápido", "rápida", "ruth", "feria"],
+}
+# Tras oír la clave se espera este audio antes de activar: si el reconocedor
+# libre ve que era parte de una palabra más larga, se descarta.
+CONFIRM_SECONDS = 0.5
+
 _lock = threading.Lock()
 _models: dict = {}
 _downloads: dict = {}
@@ -208,11 +221,18 @@ def _lev(a: str, b: str) -> int:
     return prev[-1]
 
 
+def keyword_aliases(keyword: str) -> set:
+    kw = _fold(keyword).strip()
+    words = [w for w in re.split(r"\s+", kw) if w]
+    return set(KEYWORD_ALIASES.get(kw.replace(" ", ""), [])) | set(words)
+
+
 def keyword_grammar(keyword: str) -> list[str]:
     kw = _fold(keyword).strip()
     words = [w for w in re.split(r"\s+", kw) if w]
     out = list(KEYWORD_ALIASES.get(kw.replace(" ", ""), []))
     out += words
+    out += KEYWORD_DECOYS.get(kw.replace(" ", ""), [])
     seen, res = set(), []
     for w in out:
         if w and w not in seen:
@@ -252,7 +272,7 @@ class _Session:
         self.free.SetWords(True)
         self.grammar = None
         if mode == "wake":
-            self.grammar = vosk.KaldiRecognizer(model, SAMPLE_RATE, json.dumps(keyword_grammar(self.keyword)))
+            self.grammar = vosk.KaldiRecognizer(model, SAMPLE_RATE, json.dumps(keyword_grammar(self.keyword), ensure_ascii=False))
             self.grammar.SetWords(True)
             self.grammar.SetPartialWords(True)
         self.words: list[dict] = []        # palabras finales del reconocedor libre
@@ -266,6 +286,8 @@ class _Session:
         self.lang = model_lang(lang)
         self.audio = bytearray()
         self.audio_start = 0          # bytes descartados del principio
+        self._pending = None          # clave oída, esperando confirmación
+        self._audio_secs = 0.0        # segundos de audio recibidos
 
     def text(self) -> str:
         ws = self.words + self.partial
@@ -280,13 +302,42 @@ class _Session:
                 ws = ws[1:]
         return " ".join(w["word"] for w in ws if w.get("word") and w["word"] != "[unk]").strip()
 
+    def _inside_longer_word(self, heard: str) -> bool:
+        """¿El reconocedor libre oyó una palabra más larga que contiene el
+        sonido de la clave («rafael», «tráfico»)? Entonces no era la clave."""
+        sound = phonetic(heard)
+        if len(sound) < 2:
+            return False
+        aliases = keyword_aliases(self.keyword)
+        key = phonetic(self.keyword.replace(" ", ""))
+        for w in (self.words[-6:] + self.partial[-6:]):
+            word = _fold(w.get("word") or "")
+            if not word or word in aliases or word == "[unk]":
+                continue
+            p = phonetic(word)
+            if sound in p and len(p) >= len(sound) + 2 and _lev(p, key) > 1:
+                return True
+        return False
+
     def _check_keyword(self, chunk_result: list[dict]) -> bool:
         # Solo resultados con confianza real: los parciales de Vosk no la traen
         # y aceptarlos daba falsos positivos («…pan y leche» → «rafa»).
-        for w in chunk_result:
-            if w.get("word") != "[unk]" and "conf" in w and w["conf"] >= KEYWORD_CONF:
-                self.kw_end = w["end"]
-                return True
+        aliases = keyword_aliases(self.keyword)
+        if self._pending is None:
+            for w in chunk_result:
+                word = w.get("word")
+                if word in aliases and "conf" in w and w["conf"] >= KEYWORD_CONF:
+                    self._pending = {"end": w["end"], "word": word, "until": self._audio_secs + CONFIRM_SECONDS}
+                    break
+        if self._pending is not None:
+            if self._inside_longer_word(self._pending["word"]):
+                self._pending = None          # era «Rafael», «tráfico»…: seguir esperando
+                return False
+            if self._audio_secs < self._pending["until"]:
+                return False                  # aún confirmando
+            self.kw_end = self._pending["end"]
+            self._pending = None
+            return True
         end = fuzzy_keyword_end(self.words, self.keyword)   # solo palabras con tiempos reales
         if end is not None:
             self.kw_end = end
@@ -311,6 +362,7 @@ class _Session:
     def feed(self, pcm: bytes) -> dict:
         with self.lock:
             self.last = time.time()
+            self._audio_secs += len(pcm) / (2 * SAMPLE_RATE)
             self._keep_audio(pcm)
             if self.free.AcceptWaveform(pcm):
                 self.words += json.loads(self.free.Result()).get("result", [])

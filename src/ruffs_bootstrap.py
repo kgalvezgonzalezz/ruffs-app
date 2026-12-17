@@ -101,6 +101,40 @@ def enable_free_voice_once() -> bool:
     return bool(changed)
 
 
+NATURAL_VOICE_MARKER = "ruffs_natural_voice_v1"
+NATURAL_VOICE = "es-CL-CatalinaNeural"
+
+
+def natural_voice_once() -> bool:
+    """Voz natural de Microsoft (Edge) una sola vez para quien usa la del dispositivo.
+
+    La voz del dispositivo (Windows, Android) suena robótica. Las voces
+    neuronales de Edge son gratis y sin key. Solo se cambia a quien tiene
+    «browser» SIN haber elegido una voz concreta del dispositivo; quien eligió
+    otra cosa se queda como está. Si después vuelve a la del dispositivo, se
+    respeta (queda la marca). Si Edge no está instalado, no se toca nada.
+    Devuelve True si cambió algo."""
+    from src.settings import load_settings, save_settings
+
+    settings = dict(load_settings())
+    if settings.get(NATURAL_VOICE_MARKER):
+        return False
+    try:
+        import edge_tts  # noqa: F401
+    except Exception:
+        return False          # sin el paquete: se intenta en el próximo arranque
+    changed = False
+    if settings.get("tts_provider") == "browser" and (settings.get("tts_voice") or "") in ("", "alloy"):
+        settings["tts_provider"] = "edge_tts"
+        settings["tts_voice"] = NATURAL_VOICE
+        changed = True
+    settings[NATURAL_VOICE_MARKER] = True
+    save_settings(settings)
+    if changed:
+        logger.info("RUFFS: voz natural de Microsoft activada (%s)", NATURAL_VOICE)
+    return changed
+
+
 WHISPER_AUTO_MARKER = "ruffs_whisper_auto_v1"
 
 

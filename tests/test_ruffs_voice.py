@@ -193,7 +193,10 @@ def test_mic_does_not_duck_ruffs_voice():
     assert "echoCancellation: true" not in loc
     rec = _read("static/js/voiceRecorder.js")
     assert "function _watchRuffsSpeech()" in rec and "_pausedForSpeech = true;" in rec
-    assert "if (_ruffsIsSpeaking()) { _pausedForSpeech = true; return; }" in rec
+    # En el PC se suelta siempre; solo la app de Android (sin ese problema)
+    # sigue escuchando para poder interrumpir con la palabra clave.
+    assert "if (_ruffsIsSpeaking() && !_nativeBarge) { _pausedForSpeech = true; return; }" in rec
+    assert "const _nativeBarge = _inAndroidApp() &&" in rec
 
 
 def test_mic_picker():

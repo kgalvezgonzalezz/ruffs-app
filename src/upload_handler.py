@@ -118,11 +118,24 @@ def count_recent_uploads(timestamps, now: float, window: float = 10.0) -> int:
     return sum(1 for t in timestamps if t > cutoff)
 
 
+def max_upload_bytes() -> int:
+    """Tamaño máximo por archivo (RUFFS_MAX_UPLOAD_MB, por defecto 2048 MB = 2 GB)."""
+    try:
+        mb = float(os.environ.get("RUFFS_MAX_UPLOAD_MB") or 2048)
+    except ValueError:
+        mb = 2048
+    return int(max(1.0, mb) * 1024 * 1024)
+
+
 class UploadHandler:
     def __init__(self, base_dir: str, upload_dir: str):
         self.base_dir = base_dir
         self.upload_dir = upload_dir
-        self.max_upload_size = 10 * 1024 * 1024  # 10MB
+        # RUFFS: antes 10 MB — un mp3 de 40 MB se rechazaba y el chat seguía sin
+        # el archivo. Los audios y videos largos pesan cientos de MB; el archivo
+        # se copia a disco por trozos (no se carga entero en memoria).
+        # Cambiable con RUFFS_MAX_UPLOAD_MB.
+        self.max_upload_size = max_upload_bytes()
         self.max_concurrent_uploads = 3
         self.cleanup_days = 30
         # Per-IP per-minute cap. save_upload() counts EACH file, and the chat
@@ -566,7 +579,7 @@ class UploadHandler:
             if len(self.upload_rate_log[client_ip]) >= self.upload_rate_limit:
                 raise HTTPException(
                     status_code=429,
-                    detail="Upload rate limit exceeded. Please try again later."
+                    detail="Subiste muchos archivos en el último minuto; espera un momento y vuelve a intentarlo"
                 )
             
             self.upload_rate_log[client_ip].append(now)
@@ -582,12 +595,13 @@ class UploadHandler:
         file_obj.seek(0)
         
         if file_size == 0:
-            raise HTTPException(400, "File is empty")
+            raise HTTPException(400, f"«{u.filename or 'archivo'}» está vacío")
             
         if file_size > self.max_upload_size:
             raise HTTPException(
-                status_code=400,
-                detail=f"File size exceeds {self.max_upload_size/1024/1024}MB limit"
+                status_code=413,
+                detail=(f"«{u.filename or 'archivo'}» pesa {file_size / 1048576:.0f} MB y el límite "
+                        f"es {self.max_upload_size / 1048576:.0f} MB por archivo"),
             )
         
         # Get original filename and sanitize it
@@ -615,7 +629,7 @@ class UploadHandler:
         if not self.is_safe_file_type(content_type, safe_filename):
             raise HTTPException(
                 status_code=400,
-                detail=f"File type not allowed: {content_type}"
+                detail=f"Este tipo de archivo no se puede subir ({content_type})"
             )
         
         # Calculate file hash for deduplication

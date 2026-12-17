@@ -25,6 +25,9 @@ vosk>=0.3.44
 # torch, ~50 MB). Corre en un proceso aparte con CPU limitada; el modelo se
 # descarga la primera vez (services/stt/whisper_local.py).
 faster-whisper>=1.1
+# RUFFS: voz natural gratis (voces neuronales de Microsoft Edge, sin key);
+# LGPL-3.0, se usa como librería sin modificar.
+edge-tts>=7.0
 # RUFFS: MCP de empleos — búsqueda en LinkedIn/Indeed (MIT) y CV en PDF (LGPL-3.0)
 python-jobspy>=1.1
 fpdf2>=2.7

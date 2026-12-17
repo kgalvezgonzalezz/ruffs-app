@@ -42,15 +42,18 @@ DEFAULT_SETTINGS = {
     # Public base URL used to build clickable deep-links in outgoing alerts
     # (e.g., urgency alert email). Example: "https://chat.example.com"
     "app_public_url": "",
-    # RUFFS: voz gratuita por defecto. "browser" usa la voz del dispositivo
-    # (en la app de Android, el TextToSpeech del teléfono; en el PC, la del
-    # navegador): no cuesta nada ni necesita instalar nada en el servidor.
+    # RUFFS: voz gratuita por defecto. "edge_tts" son las voces neuronales de
+    # Microsoft (gratis, sin key, mucho más naturales que las del sistema); si
+    # no hay internet o falla, se oye la voz del dispositivo ("browser").
     "tts_enabled": True,
-    "tts_provider": "browser",
+    "tts_provider": "edge_tts",
     "tts_model": "tts-1",
-    "tts_voice": "alloy",
+    "tts_voice": "es-CL-CatalinaNeural",
     "tts_speed": "1",
     "tts_auto_play": False,
+    # RUFFS: modo conversación — si le hablas por voz, contesta en voz alta y
+    # sigue escuchando unos segundos sin repetir la palabra clave.
+    "tts_conversation_mode": True,
     # RUFFS: qué lee la lectura automática al terminar la respuesta:
     # "smart" = la respuesta si suena natural, si no un resumen hablado;
     # "summary" = siempre un resumen; "full" = la respuesta completa.

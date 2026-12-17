@@ -61,10 +61,10 @@ def test_spoken_version_modes(monkeypatch):
 def test_wiring():
     chat = (ROOT / "static/js/chat.js").read_text(encoding="utf-8")
     assert "const streamingTTS = false;" in chat                       # no habla mientras trabaja
-    assert "window.aiTTSManager.speakFinal(_finalText, ttsBtn, resetFn);" in chat
+    assert "window.aiTTSManager.speakFinal(_finalText, ttsBtn, resetFn, { force: _convo, onDone: _afterSpeak });" in chat
     assert "footerTarget.querySelector('.ai-tts-button')" in chat       # modo agente: última burbuja
     tts = (ROOT / "static/js/tts-ai.js").read_text(encoding="utf-8")
-    assert "async speakFinal(text, button, resetFn)" in tts and "/api/tts/spoken" in tts
+    assert "async speakFinal(text, button, resetFn, opts = {})" in tts and "/api/tts/spoken" in tts
     html = (ROOT / "static/index.html").read_text(encoding="utf-8")
     assert 'id="set-ttsAutoPlayMode"' in html
     from src.settings import DEFAULT_SETTINGS
