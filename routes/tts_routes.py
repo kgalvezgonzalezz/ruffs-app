@@ -72,6 +72,21 @@ def setup_tts_routes(tts_service):
             pass
         return {"ok": True}
 
+    @router.post("/progress")
+    async def progress_line(request: Request):
+        """RUFFS (modo conversación): una frase corta de avance mientras RUFFS
+        trabaja en un pedido hecho por voz. Solo se escucha; no se guarda."""
+        from src.auth_helpers import require_user
+        from src.spoken_summary import progress_line as _pl
+        owner = require_user(request)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        return await _pl(str(body.get("request") or ""), str(body.get("kind") or "inicio"),
+                         body.get("steps") or [], body.get("said") or [],
+                         float(body.get("elapsed") or 0), owner=owner or None)
+
     @router.post("/spoken")
     async def spoken_text(request: Request):
         """RUFFS: texto para LEER en voz alta una respuesta (resumen hablado si
@@ -102,6 +117,7 @@ def setup_tts_routes(tts_service):
                 stats["auto_play_mode"] = settings.get("tts_auto_play_mode", "smart")
                 stats["wake_word"] = settings.get("tts_wake_word", "RUFFS")
                 stats["wake_word_enabled"] = settings.get("tts_wake_word_enabled", False)
+                stats["conversation_mode"] = settings.get("tts_conversation_mode", True)
             except Exception:
                 stats["auto_play"] = False
                 stats["wake_word"] = "RUFFS"

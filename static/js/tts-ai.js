@@ -69,6 +69,7 @@ class AITTSManager {
             this.autoPlayMode = stats.auto_play_mode || 'smart';
             this.wakeWordEnabled = stats.wake_word_enabled === true;
             this.wakeWord = stats.wake_word || 'RUFFS';
+            this._fillersReady = false;   // la voz pudo cambiar: volver a preparar las muletillas
 
             if (stats.provider === 'browser') {
                 this.useBrowserTTS = true;
@@ -79,6 +80,8 @@ class AITTSManager {
                 }
             } else if (this.available) {
                 this.useBrowserTTS = false;
+                // Modo conversación: dejar listas las muletillas («Ajá», «Mmm, a ver»…).
+                if (stats.conversation_mode !== false) setTimeout(() => this.prefetchFillers(), 6000);
             } else {
                 console.warn('TTS: not available');
             }
@@ -615,6 +618,126 @@ class AITTSManager {
             this.enqueue(remaining, btn, resetFn);
         }
         this._streamSentencesSent = 0;
+    }
+
+    // ── RUFFS: muletillas (modo conversación) ──────────────────────────────
+    // Como una persona: «Ajá», «Mmm, a ver» al terminar tú de hablar, si
+    // RUFFS va a demorar. Se generan una vez y quedan guardadas: suenan al tiro.
+    get fillers() {
+        return ['Ajá.', 'Mmm, a ver.', 'Ok, un segundo.', 'Déjame ver.', 'Ya, un momento.', 'Mmm.'];
+    }
+
+    prefetchFillers() {
+        if (this._fillersReady || this.useBrowserTTS || !this.available || this._provider === 'disabled') return;
+        this._fillersReady = true;
+        const list = this.fillers.slice();
+        const next = () => {
+            const t = list.shift();
+            if (!t) return;
+            this._synthOnce(t).catch(() => {}).finally(() => setTimeout(next, 400));
+        };
+        next();
+    }
+
+    speakFiller() {
+        if (!this.available || this._provider === 'disabled' || this.isPlaying || this._processing) return false;
+        const pool = this.fillers.filter(f => !(this._lastFillers || []).includes(f));
+        const t = pool[Math.floor(Math.random() * pool.length)] || 'Ajá.';
+        this._lastFillers = [t].concat(this._lastFillers || []).slice(0, 2);
+        this._queue.push({ text: t, button: null, resetFn: null, last: false });
+        if (!this._processing) this._processQueue();
+        return true;
+    }
+
+    // ── RUFFS: lectura en vivo (modo conversación) ──────────────────────────
+    // En un turno por voz el modelo contesta en estilo hablado; aquí se lee
+    // cada frase apenas está completa, sin esperar la respuesta entera ni un
+    // resumen aparte. En modo agente, el texto de una ronda que termina en una
+    // herramienta («voy a buscar…») puede alcanzar a decirse: suena como un
+    // avance. Se para en la línea «---» (lo de abajo es solo para la pantalla)
+    // y si aparece una tabla o código, eso se resume al final.
+    startLive(opts = {}) {
+        const mgr = this;
+        const holdMs = opts.agent ? 900 : 0;
+        const st = { text: '', spoken: 0, nonProse: false, timer: null, roundSpoke: false, ended: false };
+        const clean = (t) => String(t || '')
+            .replace(/<think(?:ing)?[^>]*>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, '')
+            .replace(/<\/think(?:ing)?>/gi, '');
+        // Solo la parte «para oír»: hasta la línea ---.
+        const spokenPart = (t) => {
+            const c = clean(t);
+            const m = c.match(/^\s*(?:---+|\*\*\*+|___+)\s*$/m);
+            return { text: m ? c.slice(0, m.index) : c, cut: !!m };
+        };
+        const sentences = (plain) => {
+            const parts = plain.replace(/\s+/g, ' ').trim().split(/(?<=[.!?…])\s+(?=\S)/u);
+            return parts.filter(Boolean);
+        };
+        const flush = () => {
+            st.timer = null;
+            if (st.ended) return;
+            const { text, cut } = spokenPart(st.text);
+            if (/```|^\s*\|.*\|\s*$/m.test(text)) { st.nonProse = true; return; }
+            const sents = sentences(mgr.extractPlainText(text));
+            // La última puede estar a medias (salvo que ya llegó la línea ---).
+            const complete = cut ? sents : sents.slice(0, Math.max(0, sents.length - 1));
+            const fresh = complete.slice(st.spoken);
+            if (!fresh.length) return;
+            st.spoken += fresh.length;
+            st.roundSpoke = true;
+            fresh.forEach(f => mgr._queue.push({ text: f, button: null, resetFn: null, last: false }));
+            // Generar ya cada frase (no esperar a que termine la anterior): sin silencios.
+            if (!mgr.useBrowserTTS) fresh.forEach(f => mgr._synthOnce(f).catch(() => {}));
+            if (!mgr._processing) mgr._processQueue();
+        };
+        return {
+            update(roundText) {
+                if (st.ended) return;
+                st.text = String(roundText || '');
+                if (holdMs) { if (!st.timer) st.timer = setTimeout(flush, holdMs); }
+                else flush();
+            },
+            // Empezó una herramienta: el texto de esta ronda era un aviso, no la respuesta.
+            toolStarted() {
+                if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+                const spoke = st.roundSpoke;
+                st.text = ''; st.spoken = 0; st.nonProse = false; st.roundSpoke = false;
+                return spoke;
+            },
+            newRound() {
+                if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+                st.text = ''; st.spoken = 0; st.nonProse = false; st.roundSpoke = false;
+            },
+            // Llegó la respuesta final: decir lo que falta y avisar al terminar.
+            async finish(finalText, onDone) {
+                if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+                st.ended = true;
+                const { text } = spokenPart(finalText != null ? finalText : st.text);
+                let rest = '';
+                if (st.nonProse || /```|^\s*\|.*\|\s*$/m.test(text)) {
+                    // Hay tabla o código: lo que no se alcanzó a decir, resumido para oír.
+                    const plainAll = sentences(mgr.extractPlainText(text.replace(/```[\s\S]*?(?:```|$)/g, ' ')));
+                    const remaining = plainAll.slice(st.spoken).join(' ');
+                    if (remaining.trim()) rest = st.spoken ? remaining : await mgr.spokenFor(text);
+                } else {
+                    rest = sentences(mgr.extractPlainText(text)).slice(st.spoken).join(' ');
+                }
+                const chunks = mgr.splitForSpeech(rest);
+                if (chunks.length) {
+                    chunks.forEach((c, i) => mgr._queue.push({ text: c, button: null, resetFn: null, last: i === chunks.length - 1, onDone: i === chunks.length - 1 ? onDone : null }));
+                    if (!mgr.useBrowserTTS) chunks.forEach(c => mgr._synthOnce(c).catch(() => {}));
+                    if (!mgr._processing) mgr._processQueue();
+                } else if (mgr._queue.length) {
+                    const lastItem = mgr._queue[mgr._queue.length - 1];
+                    lastItem.last = true; lastItem.onDone = onDone;
+                } else if (onDone) {
+                    // Ya terminó de hablar (o no había nada): seguir la conversación.
+                    const wait = () => (mgr._processing || mgr.isPlaying) ? setTimeout(wait, 200) : onDone();
+                    wait();
+                }
+            },
+            get spokeSomething() { return st.spoken > 0; },
+        };
     }
 
     clearCache() {

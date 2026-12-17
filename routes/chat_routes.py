@@ -520,6 +520,14 @@ def setup_chat_routes(
             agent_mode=(chat_mode == "agent"),
         )
 
+        # RUFFS: modo conversación — le hablaron por voz: respuesta para oírse.
+        if str(form_data.get("voice_turn", "")).lower() == "true":
+            try:
+                from src.spoken_summary import add_voice_turn_prompt
+                add_voice_turn_prompt(ctx.messages)
+            except Exception as _vt_err:  # noqa: BLE001
+                logger.debug("voice_turn: %s", _vt_err)
+
         _research_flags = {"do": do_research}  # Mutable container for generator scope
 
         # Query active document — prefer explicit ID from frontend, fall back to session lookup

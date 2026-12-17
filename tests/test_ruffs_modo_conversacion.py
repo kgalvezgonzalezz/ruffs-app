@@ -49,8 +49,10 @@ def test_reply_to_a_voice_turn_is_spoken_then_listens_again():
     assert "afterSpokenReply()" in fin
     # Sin palabra clave y con un tiempo de espera corto si no dices nada.
     follow = VR[VR.index("export function afterSpokenReply()"):]
-    follow = follow[:follow.index("\n}")]
-    assert "followUp: true" in follow
+    follow = follow[:follow.index("function _listenAgain")]
+    assert "_listenAgain(" in follow
+    again = VR[VR.index("function _listenAgain("):][:600]
+    assert "followUp: true" in again
     assert "FOLLOW_UP_WAIT_MS" in VR
 
 

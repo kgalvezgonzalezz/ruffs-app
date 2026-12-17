@@ -45,6 +45,7 @@ import * as emailInbox from './emailInbox.js';
 import codeRunnerModule from './codeRunner.js';
 import slashCommands, { initSlashCommands, isCommand, handleSlashCommand, handleSetupInput, handleSetupWizard, typewriterInto } from './slashCommands.js';
 import createResearchSynapse from './researchSynapse.js';
+import { startVoiceProgress } from './voiceProgress.js';
   const RESEARCH_TIMEOUT_MS = 360000;
   const DEFAULT_TIMEOUT_MS = 120000;
   const RESEARCH_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>';
@@ -445,6 +446,11 @@ import createResearchSynapse from './researchSynapse.js';
     // RUFFS: ¿llegó por voz? (modo conversación: se contesta en voz alta y
     // después RUFFS sigue escuchando sin repetir la palabra clave).
     const _fromVoice = !!(window.ruffsVoice && window.ruffsVoice.takeVoiceTurn && window.ruffsVoice.takeVoiceTurn());
+    // Modo conversación: frases cortas de avance mientras trabaja (máx. 3 por pedido).
+    let _voiceProgress = null;
+    // …y la respuesta se lee frase a frase mientras llega (estilo hablado).
+    const _convoTurn = _fromVoice && !!(window.ruffsVoice && window.ruffsVoice.conversationOn && window.ruffsVoice.conversationOn());
+    let _live = null;
     // Allow empty text when a regen carries over the original message's
     // attachment ids — a photo-only message still has something to send.
     if (!msg.trim() && !fileHandlerModule.getPendingCount() && !(_pendingRegenAttachments && _pendingRegenAttachments.length)) { _releaseSendFlag(); return; }
@@ -806,6 +812,7 @@ import createResearchSynapse from './researchSynapse.js';
       const fd = new FormData();
       fd.append('message', _finalMsgWithInject);
       fd.append('session', streamSessionId);
+      if (_convoTurn) fd.append('voice_turn', 'true');
       if (ids.length) fd.append('attachments', JSON.stringify(ids));
       // Auto-save & send active doc ID so the backend sees latest content
       if (documentModule && documentModule.isPanelOpen() && documentModule.getCurrentDocId()) {
@@ -852,6 +859,13 @@ import createResearchSynapse from './researchSynapse.js';
       const abortCtrl = new AbortController();
       abortCtrl._reason = '';
       currentAbort = abortCtrl;
+      if (_convoTurn) {
+        try { _voiceProgress = startVoiceProgress(msg); } catch (_) { _voiceProgress = null; }
+        const _mgrL = window.aiTTSManager;
+        if (_mgrL && _mgrL.available && _mgrL._provider !== 'disabled' && _mgrL.startLive) {
+          try { _live = _mgrL.startLive({ agent: (Storage.loadToggleState().mode || 'chat') === 'agent' }); } catch (_) { _live = null; }
+        }
+      }
 
       const _tState = Storage.loadToggleState();
       const _isAgent = (_tState.mode || 'chat') === 'agent';
@@ -1548,6 +1562,7 @@ import createResearchSynapse from './researchSynapse.js';
                 const wasEmpty = !accumulated;
                 accumulated += _delta;
                 roundText += _delta;
+                if (_live && !_isBg) _live.update(roundText);
                 currentAccumulated = accumulated; // Update global tracker
                 // First token arrived — switch stop button from processing to streaming
                 if (wasEmpty && submitBtn && !_isBg) {
@@ -2066,6 +2081,9 @@ import createResearchSynapse from './researchSynapse.js';
 
               } else if (json.type === 'tool_start') {
                 if (_isBg) continue;
+                // Lo que alcanzó a decir antes de la herramienta era un aviso («voy a…»).
+                if (_live && _live.toolStarted() && _voiceProgress) _voiceProgress.noteSpoken();
+                if (_voiceProgress) _voiceProgress.onToolStart(json.tool, json.command);
                 _cancelThinkingTimer();
                 _removeThinkingSpinner();
                 // Force-close thinking if still open — tools are real content, not thinking
@@ -2209,6 +2227,7 @@ import createResearchSynapse from './researchSynapse.js';
 
               } else if (json.type === 'tool_output') {
                 if (_isBg) continue;
+                if (_voiceProgress) _voiceProgress.onToolOutput(json.tool, json.exit_code === 0 || json.exit_code == null, json.output);
                 // --- Update the current thread node ---
                 if (currentToolBubble) {
                   // Stop wave animation + the per-second cooking ticker
@@ -2409,6 +2428,7 @@ import createResearchSynapse from './researchSynapse.js';
                 box.appendChild(newWrap);
                 roundHolder = newWrap;
                 roundText = '';
+                if (_live) _live.newRound();
                 // Destroy any previous spinner before creating new one
                 if (spinner && spinner.element) spinner.destroy();
                 // Show spinner while waiting for text (skip for research — has its own progress)
@@ -2689,16 +2709,26 @@ import createResearchSynapse from './researchSynapse.js';
           addAITTSButton(footerTarget, accumulated);
         }
         // TTS auto-play: streaming mode flushes remaining text, non-streaming enqueues full message
+        if (_voiceProgress) _voiceProgress.finish();   // llegó la respuesta final: no más avances
         const _convo = _fromVoice && !!(window.ruffsVoice && window.ruffsVoice.conversationOn && window.ruffsVoice.conversationOn());
         const _afterSpeak = _convo ? () => { try { window.ruffsVoice.afterSpokenReply(); } catch (_) {} } : null;
-        if (_convo && accumulated && window.aiTTSManager && !(footerTarget.querySelector('.ai-tts-button') || holder.querySelector('.ai-tts-button'))) {
+        // Lectura en vivo: ya fue diciendo la respuesta; solo falta lo que quedó.
+        let _liveHandled = false;
+        if (_live) {
+          _liveHandled = true;
+          if (accumulated) _live.finish((typeof roundText === 'string' && roundText.trim()) ? roundText : accumulated, _afterSpeak);
+          else if (_afterSpeak) _afterSpeak();
+        }
+        if (_liveHandled) {
+          // nada más: la lectura en vivo se encarga
+        } else if (_convo && accumulated && window.aiTTSManager && !(footerTarget.querySelector('.ai-tts-button') || holder.querySelector('.ai-tts-button'))) {
           // Sin botón ▶ (p. ej. la lectura está apagada): igual se responde en voz.
           const _ft = (typeof roundText === 'string' && roundText.trim()) ? roundText : accumulated;
           window.aiTTSManager.speakFinal(_ft, null, null, { force: true, onDone: _afterSpeak });
         } else if (_convo && !accumulated && _afterSpeak) {
           _afterSpeak();
         }
-        if (accumulated && window.aiTTSManager && (window.aiTTSManager.autoPlay || _convo)) {
+        if (!_liveHandled && accumulated && window.aiTTSManager && (window.aiTTSManager.autoPlay || _convo)) {
           // RUFFS: en modo agente el botón de leer va en la última burbuja
           // (footerTarget), no en la primera: antes no se leía nada.
           const ttsBtn = footerTarget.querySelector('.ai-tts-button') || holder.querySelector('.ai-tts-button');
@@ -2805,7 +2835,7 @@ import createResearchSynapse from './researchSynapse.js';
         // Stop streaming TTS on any error/abort
         // RUFFS: streamingTTS se declara dentro del try; aquí no existe (antes
         // lanzaba ReferenceError al detener y se saltaba el resto de la limpieza).
-        if (window.aiTTSManager && window.aiTTSManager.autoPlay) { try { window.aiTTSManager.stop(); } catch (_) {} }
+        if (window.aiTTSManager && (window.aiTTSManager.autoPlay || _live)) { try { window.aiTTSManager.stop(); } catch (_) {} }
 
         if (currentAbort && currentAbort.signal.aborted) {
           const abortReason = currentAbort._reason || '';
@@ -2950,6 +2980,7 @@ import createResearchSynapse from './researchSynapse.js';
         }
       }
     } finally {
+      if (_voiceProgress) _voiceProgress.finish();
       clearResponseTimeout();
       clearProcessingProbe();
       // Streaming done — let screen readers announce the settled response.

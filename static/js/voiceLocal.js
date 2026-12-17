@@ -11,6 +11,22 @@
 const API = '/api/voice';
 const CHUNK_MS = 250;
 
+// RUFFS: cuánto silencio esperar antes de dar por terminada la frase. Si quedó
+// colgando («…y», «eh», «porque») se espera más; si suena completa, un poco
+// menos (nunca menos de 0,9 s, para no cortarte al respirar).
+const _DANGLING = new Set(['y', 'o', 'u', 'e', 'pero', 'que', 'qué', 'de', 'del', 'eh', 'em', 'emm', 'mm', 'este', 'esta',
+  'entonces', 'porque', 'como', 'para', 'con', 'en', 'a', 'al', 'el', 'la', 'los', 'las', 'un', 'una', 'mi', 'tu', 'su', 'si',
+  'cuando', 'donde', 'pues', 'osea', 'o sea', 'bueno', 'también', 'tambien', 'sin', 'por', 'sobre', 'hasta', 'desde', 'and',
+  'or', 'but', 'the', 'to', 'of', 'um', 'uh', 'so', 'with', 'for']);
+export function adaptiveSilence(baseMs, text) {
+  const base = Math.max(600, baseMs || 1500);
+  const words = String(text || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return base;
+  if (_DANGLING.has(words[words.length - 1])) return Math.round(base * 1.6);
+  if (words.length >= 3) return Math.max(900, Math.round(base * 0.75));
+  return base;
+}
+
 function _floatTo16(f32) {
   const out = new Int16Array(f32.length);
   for (let i = 0; i < f32.length; i++) {
@@ -217,7 +233,7 @@ export function listen(opts = {}) {
     if (mode === 'dictate' && !finishing) {
       const now = Date.now();
       const since = dictateStart || now;
-      if (heardSpeech && now - lastVoice > silenceMs) finish();
+      if (heardSpeech && now - lastVoice > adaptiveSilence(silenceMs, lastText)) finish();
       else if (!heardSpeech && now - since > maxWaitMs) finish();
     }
   }
@@ -285,6 +301,6 @@ export function listen(opts = {}) {
   };
 }
 
-const voiceLocal = { status, ensureModel, listen, listMics, getMicDeviceId, setMicDeviceId, getMicStream };
+const voiceLocal = { status, ensureModel, listen, listMics, getMicDeviceId, setMicDeviceId, getMicStream, adaptiveSilence };
 window.ruffsVoiceLocal = voiceLocal;
 export default voiceLocal;

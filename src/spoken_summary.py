@@ -148,3 +148,89 @@ async def spoken_version(text: str, mode: str = "smart", owner=None) -> dict:
         except Exception as e:  # noqa: BLE001
             logger.info("Resumen hablado: el modelo falló (%s); se usa el resumen local", str(e)[:160])
     return {"speech": local_spoken(clean), "summarized": True, "source": "local"}
+
+# ── Modo conversación: frases cortas de avance mientras RUFFS trabaja ────────
+# Como hablar con una persona que te va contando: «Dale, reviso tu correo»,
+# «Ya encontré tres; ahora veo cuál es importante». Máximo 3 por pedido
+# (lo controla la página); aquí solo se redacta cada una.
+
+_PROGRESS_PROMPT = (
+    "Eres la voz de RUFFS, un asistente, en una conversación hablada. La persona te pidió algo "
+    "por voz y estás trabajando en ello con herramientas. Escribe UNA frase muy corta (máximo 14 "
+    "palabras) que dirías en voz alta ahora mismo, natural y cercana, en el MISMO idioma del pedido, "
+    "en primera persona.\n"
+    "- Si el momento es «inicio»: confirma brevemente lo que vas a hacer (ej.: «Dale, reviso tu "
+    "correo y te cuento.»). No digas resultados.\n"
+    "- Si es «avance»: di SOLO lo que ya terminaste según los pasos completados y, si se sabe, lo "
+    "siguiente (ej.: «Ya tengo tus correos; ahora veo cuál es urgente.»).\n"
+    "Nunca inventes resultados ni cifras que no estén en los pasos. No repitas lo que ya dijiste. "
+    "Sin listas, markdown, emojis, comillas, rutas, direcciones web ni nombres de herramientas "
+    "técnicas (di «busco en internet», no «web_search»). Si no hay nada útil que decir, responde "
+    "exactamente: -"
+)
+
+
+def _steps_text(steps) -> str:
+    lines = []
+    for st in (steps or [])[-8:]:
+        if not isinstance(st, dict):
+            continue
+        name = str(st.get("tool") or "")[:60]
+        cmd = re.sub(r"\s+", " ", str(st.get("command") or ""))[:140]
+        if st.get("done"):
+            res = re.sub(r"\s+", " ", str(st.get("output") or ""))[:240]
+            ok = "bien" if st.get("ok", True) else "falló"
+            lines.append(f"- HECHO ({ok}): {name} {cmd} → {res}")
+        else:
+            lines.append(f"- EN CURSO: {name} {cmd}")
+    return "\n".join(lines) or "(aún sin pasos)"
+
+
+async def progress_line(request: str, kind: str = "inicio", steps=None, said=None,
+                        elapsed: float = 0, owner=None) -> dict:
+    """{speech}: frase de avance para decir en voz alta ('' si no vale la pena)."""
+    kind = "avance" if kind == "avance" else "inicio"
+    user = (f"Pedido de la persona: {str(request or '')[:600]}\n"
+            f"Momento: {kind} (llevas {int(elapsed or 0)} s trabajando)\n"
+            f"Pasos:\n{_steps_text(steps)}\n"
+            f"Ya dijiste: {' | '.join(str(x)[:120] for x in (said or [])) or '(nada)'}")
+    cands = _candidates(owner)
+    if not cands:
+        return {"speech": ""}
+    try:
+        from src.llm_core import llm_call_async_with_fallback
+        raw = await llm_call_async_with_fallback(
+            cands, [{"role": "system", "content": _PROGRESS_PROMPT}, {"role": "user", "content": user}],
+            temperature=0.5, max_tokens=300, timeout=8,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.info("Frase de avance: el modelo falló (%s)", str(e)[:120])
+        return {"speech": ""}
+    line = plain_text(strip_think(raw or "")).strip().strip('"«»').strip()
+    line = line.split("\n")[0].strip()
+    if not line or line in ("-", "—") or len(line) < 3:
+        return {"speech": ""}
+    words = line.split()
+    if len(words) > 22:                      # el modelo se alargó: recortar en una frase
+        line = " ".join(words[:22]).rstrip(",;:") + "."
+    return {"speech": line}
+
+# ── Modo conversación: respuestas pensadas para oírse ────────────────────────
+VOICE_TURN_PROMPT = (
+    "MODO CONVERSACIÓN: la persona te está HABLANDO por voz y tu respuesta final se lee en voz alta "
+    "mientras la escribes. Responde como en una conversación hablada: empieza directo por lo "
+    "importante, en 1 a 3 frases breves y naturales, en el idioma de la persona. En esa parte no uses "
+    "tablas, listas, markdown, emojis, enlaces ni código. Si hace falta dar detalles (listas, datos, "
+    "código, pasos), después de esas frases escribe una línea que diga solo --- y debajo el detalle "
+    "para la pantalla (eso no se lee en voz alta). No anuncies lo que vas a hacer en la respuesta final."
+)
+
+
+def add_voice_turn_prompt(messages: list) -> list:
+    """Agrega la indicación de estilo hablado al mensaje de sistema (o al inicio)."""
+    if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system" \
+            and isinstance(messages[0].get("content"), str):
+        messages[0] = dict(messages[0], content=messages[0]["content"] + "\n\n" + VOICE_TURN_PROMPT)
+    else:
+        messages.insert(0, {"role": "system", "content": VOICE_TURN_PROMPT})
+    return messages

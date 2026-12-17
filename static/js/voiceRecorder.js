@@ -107,6 +107,8 @@ function _autoSend() {
 
 function _afterTranscript(text, showToast) {
   if (!text) return;
+  // Modo conversación: «gracias, eso es todo» o «espera» no van al modelo.
+  if (_prefs.autoSend && conversationOn() && _conversationControl(text)) return;
   insertTranscription(text, _prefs.autoSend ? null : showToast);
   if (_prefs.autoSend) { _voiceTurnAt = Date.now(); _autoSend(); }
 }
@@ -127,6 +129,32 @@ export function takeVoiceTurn() {
   return !!t && Date.now() - t < 15000;
 }
 
+// Cierre y pausa de la conversación, dichos tal cual (frases cortas).
+const _BYE_RE = /^(?:(?:ok|bueno|listo|perfecto|ya|dale|vale|genial|muy bien)\s+)?(?:(?:muchas\s+)?gracias(?:\s+ruffs)?\s*)?(?:eso\s+(?:es|ser[ií]a)\s+todo|nada\s+m[aá]s|ya\s+est[aá]|chao|chau|adi[oó]s|hasta\s+luego|nos\s+vemos|eso\s+ser[ií]a|no,?\s+gracias|gracias)(?:\s+(?:gracias|ruffs|chao|por\s+ahora))*$/;
+const _WAIT_RE = /^(?:ruffs\s+)?(?:espera|esp[eé]rame|un\s+momento|un\s+segundo|dame\s+un\s+(?:momento|segundo|minuto)|aguanta|aguarda)(?:\s+(?:un\s+poco|porfa|por\s+favor|ruffs))*$/;
+const _BYES = ['¡De nada! Aquí estoy si me necesitas.', 'Perfecto. Cualquier cosa, me dices.', '¡Listo! Cuando quieras.', 'Un gusto. Aquí estaré.'];
+
+function _conversationControl(text) {
+  const t = String(text || '').toLowerCase().normalize('NFC').replace(/[¡!¿?.,;:«»"']/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.split(' ').length > 7) return false;
+  const mgr = window.aiTTSManager;
+  const say = (line, after) => {
+    if (mgr && mgr.available && mgr._provider !== 'disabled') mgr.enqueueSpeech(line, null, null, after);
+    else if (after) after();
+  };
+  if (_BYE_RE.test(t)) {
+    _voiceTurnAt = 0;
+    say(_BYES[Math.floor(Math.random() * _BYES.length)], () => _resumeWakeSoon(1200));
+    return true;
+  }
+  if (_WAIT_RE.test(t)) {
+    _voiceTurnAt = 0;
+    say('Claro, aquí espero.', () => _listenAgain({ waitMs: 25000 }));
+    return true;
+  }
+  return false;
+}
+
 /** ¿Leer en voz alta la respuesta a un mensaje que llegó por voz? */
 export function conversationOn() {
   return !!_prefs.conversation && _sttProvider !== 'disabled';
@@ -134,13 +162,18 @@ export function conversationOn() {
 
 /** chat.js cuando RUFFS terminó de decir la respuesta a un turno por voz. */
 export function afterSpokenReply() {
-  if (!conversationOn() || isRecording || _local) return;
+  if (!conversationOn()) return;
+  _listenAgain({});
+}
+
+function _listenAgain(opt) {
+  if (isRecording || _local) return;
   if (_wake && (_wake.woken || _wake.mode === 'dictate')) return;
   _pauseWake();
   _followUp = true;
   _beep();
   if (effectiveProvider() === 'vosk') {
-    _startLocalDictation({ followUp: true });
+    _startLocalDictation({ followUp: true, waitMs: opt.waitMs });
   } else {
     startRecording(_cb.onFileCreated, _cb.showToast, _cb.showError);
   }
@@ -207,7 +240,7 @@ async function _startLocalDictation(opt = {}) {
   _local = voiceLocal.listen({
     mode: 'dictate', lang: _prefs.lang,
     silenceMs: auto ? _prefs.silenceMs : 60 * 60 * 1000,
-    maxWaitMs: followUp ? FOLLOW_UP_WAIT_MS : (auto ? 8000 : 60 * 60 * 1000),
+    maxWaitMs: followUp ? (opt.waitMs || FOLLOW_UP_WAIT_MS) : (auto ? 8000 : 60 * 60 * 1000),
     onPartial: (t) => _showPartial(base, t),
   });
   _toast(followUp ? 'Te sigo escuchando… (si no dices nada, vuelvo a esperar la palabra clave)'
@@ -249,7 +282,8 @@ function _watchSilence(stream) {
       if (rms > Math.max(0.012, floor * 2.5)) { heard = true; last = Date.now(); }
       else floor = floor * 0.95 + rms * 0.05;
       const now = Date.now();
-      if ((heard && now - last > _prefs.silenceMs) || (!heard && now - t0 > 8000)) {
+      const _said = (_browserTranscript || '') + ' ' + (_browserInterim || '');
+      if ((heard && now - last > voiceLocal.adaptiveSilence(_prefs.silenceMs, _said)) || (!heard && now - t0 > 8000)) {
         stop();
         if (isRecording) stopRecording();
       }
