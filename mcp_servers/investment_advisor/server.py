@@ -23,11 +23,12 @@ from mcp.server.fastmcp import FastMCP  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
 try:
-    from . import database as db, finance_engine as fe, report_builder as rb  # noqa: E402
+    from . import database as db, finance_engine as fe, platforms as pf, report_builder as rb  # noqa: E402
     from .models import Position, ScrapedAsset  # noqa: E402
 except ImportError:
     import database as db  # type: ignore  # noqa: E402
     import finance_engine as fe  # type: ignore  # noqa: E402
+    import platforms as pf  # type: ignore  # noqa: E402
     import report_builder as rb  # type: ignore  # noqa: E402
     from models import Position, ScrapedAsset  # type: ignore  # noqa: E402
 
@@ -39,8 +40,8 @@ mcp = FastMCP("investment-advisor-mcp", instructions=(
     "Cerebro analítico de inversiones (no navega: para webs usa playwright-mcp). Flujo: 1) entiende objetivo, "
     "presupuesto, moneda, plazo y perfil de riesgo; 2) manage_portfolio get; 3) get_fx_rate si la moneda del "
     "presupuesto no es la de los activos; 4) get_market_data de los candidatos; 5) si el usuario usa una plataforma "
-    "concreta (Racional, Fintual, IBKR…), revisa con playwright-mcp disponibilidad, comisiones y fracciones, y pásalo "
-    "con ingest_web_scraped_assets; 6) calculate_allocation_plan; 7) generate_investment_report. Nunca inventes "
+    "concreta, check_platform (Fintual, Racional, trii, XTB); para otras, o lo que no traiga, léelo con playwright-mcp "
+    "y pásalo con ingest_web_scraped_assets; 6) calculate_allocation_plan; 7) generate_investment_report. Nunca inventes "
     "cifras: usa las de estas herramientas. Nunca compres ni vendas por el usuario ni escribas sus claves: él "
     "ejecuta las órdenes. Aclara siempre que es información educativa, no asesoría financiera personalizada."))
 
@@ -149,6 +150,39 @@ def ingest_web_scraped_assets(platform_name: str, raw_assets_json: Union[str, li
 
 
 @mcp.tool()
+def check_platform(platform: Optional[str] = None, assets: Optional[Union[list[str], str]] = None) -> dict[str, Any]:
+    """Conexión con Fintual, Racional, trii y XTB: datos públicos, comisiones y cómo leer la cartera del usuario.
+
+    Cuándo usarla: SIEMPRE que el usuario nombre una de esas plataformas, antes de abrir su web. Ejemplos:
+      «¿está VOO en Racional?»        → platform="Racional", assets=["VOO"]
+      «¿cuánto rinde Risky Norris?»   → platform="Fintual", assets=["Risky Norris"]
+      «¿qué fondos tiene Fintual?»    → platform="Fintual"
+      «¿dónde me conviene comprar?»   → sin platform: compara las cuatro
+      «revisa mi cartera de XTB»      → platform="XTB" y sigue how_to_read_portfolio
+
+    Trae en vivo: Fintual (valor cuota, rentabilidad 1 mes/1 año/5 años, volatilidad, costos) y Racional
+    (disponible o no y comisión; el precio pídelo a get_market_data). De trii y XTB solo las comisiones: la disponibilidad NO queda
+    verificada, dilo. Lo leído se guarda 24 h, así que después puedes usar calculate_allocation_plan con
+    platform="Racional" o candidatos como "fintual:Risky Norris", sin ingest_web_scraped_assets.
+
+    Las comisiones traen fees_checked (fecha de verificación) y fees_source: menciónalas al comparar costos.
+    assets: tickers de Yahoo (["VOO", "BRK-B"]) o nombres de fondos. Máximo 25."""
+    try:
+        raw = _jsonish(assets)
+        if isinstance(raw, str):
+            raw = [x for x in raw.replace(";", ",").split(",")]
+        res = pf.check(platform, raw)
+        if res.get("assets"):
+            rows = [ScrapedAsset.model_validate(a).model_dump(exclude_none=True)
+                    for a in pf.to_store(pf.key_for(platform), res["assets"])]
+            db.save_scraped(res["platform"], rows)
+            db.purge_scraped()
+        return {"ok": True, **res}
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+
+
+@mcp.tool()
 def manage_portfolio(action: str, asset_data: Optional[Union[dict, list, str]] = None) -> dict[str, Any]:
     """Portafolio actual del usuario (SQLite local), para no sobreconcentrar al recomendar compras.
 
@@ -159,8 +193,8 @@ def manage_portfolio(action: str, asset_data: Optional[Union[dict, list, str]] =
                  su nombre como ticker.
       "delete" → asset_data: {"ticker": "AAPL", "platform": "Racional"} (sin platform borra en todas).
 
-    Cuándo usar playwright-mcp primero: si el usuario quiere importar su portafolio desde su broker, ábrelo
-    con playwright-mcp (él inicia sesión), lee posiciones (cantidad, precio promedio) y guárdalas con
+    Cuándo usar playwright-mcp primero: si el usuario quiere importar su portafolio desde su broker, llama
+    antes a check_platform (trae la dirección y los pasos), ábrelo con playwright-mcp (él inicia sesión), lee posiciones (cantidad, precio promedio) y guárdalas con
     "upsert". Pide confirmación al usuario antes de borrar posiciones."""
     try:
         act = (action or "").strip().lower()
@@ -191,17 +225,21 @@ def _portfolio_view() -> dict[str, Any]:
     pos = db.get_positions()
     if not pos:
         return {"positions": [], "note": "Portafolio vacío."}
-    tks = sorted({p["ticker"] for p in pos if fe._is_ticker(p["ticker"])})
+    # Fondos de Fintual: valor cuota del día (no cotizan en Yahoo).
+    funds = {(p["platform"], p["ticker"]): pf.fund_quote(p["platform"], p["ticker"]) for p in pos}
+    tks = sorted({p["ticker"] for p in pos if fe._is_ticker(p["ticker"]) and not funds[(p["platform"], p["ticker"])]})
     md = {m["ticker"]: m for m in (fe.get_market_data(tks, "1mo")["results"] if tks else []) if m.get("ok")}
     rows, totals = [], {}
     for p in pos:
-        m = md.get(p["ticker"])
-        price = (m or {}).get("price") or p["avg_price"]
+        fund = funds[(p["platform"], p["ticker"])]
+        m = None if fund else md.get(p["ticker"])
+        price = (m or fund or {}).get("price") or p["avg_price"]
         value = p["quantity"] * price
         cost = p["quantity"] * p["avg_price"]
-        ccy = ((m or {}).get("currency") or p["currency"]).upper()
+        ccy = ((m or fund or {}).get("currency") or p["currency"]).upper()
         totals[ccy] = totals.get(ccy, 0) + value
-        rows.append({**p, "price_now": price, "price_source": "mercado" if m else "precio promedio (sin cotización)",
+        rows.append({**p, "price_now": price, "price_source": "mercado" if m else f"valor cuota del {fund['date']}" if fund
+                     else "precio promedio (sin cotización)",
                      "value": round(value, 2), "currency_now": ccy,
                      "gain_pct": round((price / p["avg_price"] - 1) * 100, 2) if p["avg_price"] else None})
     # Pesos en USD para comparar monedas distintas.

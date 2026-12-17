@@ -21,6 +21,7 @@ from src.llm_core import stream_llm, stream_llm_with_fallback, _is_ollama_native
 from src.model_context import estimate_tokens
 from src.settings import get_setting
 from src.prompt_security import untrusted_context_message
+from src.tool_access import canonical as canonical_tool, denial as tool_denial
 from src.tool_security import blocked_tools_for_owner
 from src.agent_tools import (
     parse_tool_blocks,
@@ -456,6 +457,18 @@ def _section_text(name: str, default: str) -> str:
     return val if isinstance(val, str) and val.strip() else default
 
 
+def _without_email_rules(rules: str, included: set) -> str:
+    """RUFFS: sin herramientas de correo en el turno, sus reglas sobran. Iban siempre
+    y empujaban al modelo a llamar a herramientas de correo en pedidos que no
+    tenían nada que ver."""
+    from src.tool_access import EMAIL_TOOLS, canonical
+    if any(canonical(t) in EMAIL_TOOLS for t in included):
+        return rules
+    return "\n".join(line for line in rules.split("\n")
+                     if not re.search(r"`(?:list_emails|bulk_email|list_email_accounts|read_email)|open_email_reply|"
+                                      r"^\s*- Email(?:s| UIDs)\b", line))
+
+
 def _assemble_prompt(tool_names: set, disabled_tools: set = None, compact: bool = False) -> str:
     """Build the system prompt with only the specified tools included."""
     disabled = disabled_tools or set()
@@ -473,7 +486,7 @@ def _assemble_prompt(tool_names: set, disabled_tools: set = None, compact: bool 
         parts = [
             "You are an AI assistant with tool access.",
             f"Available tools: {tool_list}.",
-            _API_AGENT_RULES,
+            _without_email_rules(_API_AGENT_RULES, included),
         ]
         return "\n\n".join(parts) + _win_shell_note
 
@@ -1172,7 +1185,8 @@ def _build_base_prompt(
 
     # Inject MCP tool descriptions
     if mcp_mgr:
-        mcp_desc = mcp_mgr.get_tool_descriptions_for_prompt(mcp_disabled_map or {})
+        mcp_desc = (mcp_mgr.get_tool_descriptions_for_prompt(mcp_disabled_map or {}) if relevant_tools is None else
+                    mcp_mgr.get_tool_descriptions_for_prompt(mcp_disabled_map or {}, only=set(relevant_tools)))
         if mcp_desc:
             agent_prompt += mcp_desc
 
@@ -1582,7 +1596,8 @@ async def stream_agent_loop(
 
     # RAG-based tool selection: retrieve relevant tools for this query.
     # If caller provided a pre-computed set (e.g. task_scheduler), use that.
-    _relevant_tools = relevant_tools
+    _relevant_tools = set(relevant_tools) if relevant_tools else relevant_tools
+    tool_idx = None
     _t1 = time.time()
     if _relevant_tools:
         logger.info(f"[tool-rag] Using caller-provided relevant_tools ({len(_relevant_tools)} tools)")
@@ -1609,19 +1624,6 @@ async def stream_agent_loop(
                             timeout=_TOOL_SELECTION_TIMEOUT_SECONDS,
                         )
                         logger.info(f"[tool-rag] Retrieved tools for query: {sorted(_relevant_tools - ALWAYS_AVAILABLE)}")
-                        # RUFFS: completar por servidor MCP (si se usa un servidor
-                        # pequeño, todas sus herramientas; si el usuario lo nombra,
-                        # también) — antes llegaban sueltas y faltaban click/open.
-                        if mcp_mgr:
-                            try:
-                                from src.tool_index import expand_mcp_selection
-                                _sys_text = " ".join(str(m.get("content", "")) for m in messages[:1]
-                                                     if m.get("role") == "system")
-                                _relevant_tools = expand_mcp_selection(
-                                    _relevant_tools, _retrieval_query, mcp_mgr, tool_idx,
-                                    extra_text=_sys_text[:20000])
-                            except Exception:
-                                logger.debug("expand_mcp_selection falló", exc_info=True)
                     except asyncio.TimeoutError:
                         logger.warning(
                             "[tool-rag] Retrieval exceeded %.1fs; falling back to always-available tools",
@@ -1644,6 +1646,22 @@ async def stream_agent_loop(
         # Always include core document/memory tools
         _relevant_tools.update({"create_document", "manage_memory", "manage_notes"})
         logger.info(f"[tool-rag] Keyword fallback selected: {sorted(_relevant_tools - ALWAYS_AVAILABLE)}")
+
+    # RUFFS: completar por servidor MCP (si se usa un servidor pequeño, todas sus
+    # herramientas; si el usuario lo nombra, también). Va después de TODOS los
+    # caminos anteriores: cuando la búsqueda se demoraba o fallaba, se saltaba
+    # este paso y «analízalo con REA» se quedaba sin REA durante todo el turno.
+    if mcp_mgr and _relevant_tools is not None and not relevant_tools and _retrieval_query:
+        from src.tool_index import expand_mcp_selection
+        _sys_text = " ".join(str(m.get("content", "")) for m in messages[:1] if m.get("role") == "system")[:20000]
+        _base_selection = _relevant_tools
+        try:
+            _relevant_tools = await asyncio.wait_for(
+                asyncio.to_thread(expand_mcp_selection, _base_selection, _retrieval_query, mcp_mgr, tool_idx,
+                                  _sys_text), timeout=_TOOL_SELECTION_TIMEOUT_SECONDS * 2)
+        except Exception as e:  # sin índice: por nombre y palabras, es inmediato
+            logger.warning(f"[tool-rag] MCP expansion without index ({type(e).__name__})")
+            _relevant_tools = expand_mcp_selection(_base_selection, _retrieval_query, mcp_mgr, None, _sys_text)
 
     # If a document is open the model needs the editing tools available
     # regardless of which selection path (RAG, keyword, caller-provided) ran
@@ -2352,8 +2370,9 @@ async def stream_agent_loop(
         # se repite EXACTAMENTE la misma llamada.
         _runaway = (tool_blocks[0].tool_type
                     if _sig_counts[_sig] >= _RUNAWAY_SAME_CALL else None)
-        if _stuck_rounds >= 4 or _runaway:
-            reason = (f"calling {_runaway} over and over" if _runaway
+        if _stuck_rounds >= 4 or _runaway or _tool_guard.denied >= 4:
+            reason = ("calling tools that were not offered" if _tool_guard.denied >= 4
+                      else f"calling {_runaway} over and over" if _runaway
                       else "repeating the same tool calls without new progress")
             logger.warning(f"[agent] loop-breaker tripped on round {round_num} ({reason}); sig={_sig[:80]!r}")
             # The model has been executing tools, so its results are already
@@ -2448,6 +2467,15 @@ async def stream_agent_loop(
 
             async def _run_tool():
                 try:
+                    # RUFFS: solo se ejecuta lo que se ofreció (src/tool_access.py)
+                    _denied = tool_denial(block.tool_type, _relevant_tools, _retrieval_query or "",
+                                          email_open=getattr(active_document, "language", "") == "email")
+                    if _denied:
+                        logger.warning(f"[agent] herramienta no ofrecida, no se ejecuta: {block.tool_type}")
+                        _tool_guard.note_denied()
+                        return f"{block.tool_type}: no disponible", {"error": _denied, "exit_code": 1}
+                    if _relevant_tools is not None:
+                        _relevant_tools.add(canonical_tool(block.tool_type))
                     _blocked = _tool_guard.check(block.tool_type, block.content)
                     if _blocked is not None:
                         logger.info(f"[agent] llamada repetida sin efecto bloqueada: {block.tool_type}")

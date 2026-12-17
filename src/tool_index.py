@@ -9,6 +9,7 @@ relevant ones per user message.
 import logging
 import hashlib
 import re
+import threading
 import time
 from typing import Dict, List, Optional, Set
 
@@ -159,6 +160,7 @@ class ToolIndex:
         )
         self._fingerprint = ""
         self._mcp_generation = -1
+        self._mcp_lock = threading.Lock()
         self._healthy = True
         logger.info("ToolIndex initialized")
 
@@ -214,68 +216,83 @@ class ToolIndex:
         logger.info(f"Indexed {len(docs)} built-in tools")
 
     def index_mcp_tools(self, mcp_mgr, disabled_map: Optional[Dict] = None):
-        """Index MCP tool descriptions. Call after MCP servers connect/disconnect."""
+        """Pone al día las herramientas MCP del índice.
+
+        RUFFS: antes se borraban todas y se volvían a calcular. Con 556
+        herramientas eso tarda unos 4 s y el chat solo espera 1,5 s: el primer
+        mensaje tras abrir RUFFS buscaba en un índice vacío, y a «analiza esto
+        con REA» no le llegaba ninguna herramienta de REA. Ahora solo se calculan
+        las nuevas o cambiadas, y las viejas se quitan al final: el índice nunca
+        queda vacío."""
         if not mcp_mgr:
             return
+        with self._mcp_lock:
+            # Get current MCP generation to avoid redundant reindexing
+            gen = getattr(mcp_mgr, '_generation', 0)
+            if gen == self._mcp_generation:
+                return
+            try:
+                all_tools = mcp_mgr.get_tool_descriptions_for_prompt(disabled_map or {})
+            except Exception:
+                all_tools = ""
 
-        # Get current MCP generation to avoid redundant reindexing
-        gen = getattr(mcp_mgr, '_generation', 0)
-        if gen == self._mcp_generation:
-            return
-        self._mcp_generation = gen
-
-        # Remove old MCP entries
-        try:
-            existing = self._collection.get(where={"tool_type": "mcp"})
-            if existing and existing["ids"]:
-                self._collection.delete(ids=existing["ids"])
-        except Exception:
-            pass
-
-        # Get current MCP tools
-        try:
-            all_tools = mcp_mgr.get_tool_descriptions_for_prompt(disabled_map or {})
-        except Exception:
-            all_tools = ""
-
-        if not all_tools:
-            return
-
-        # Parse MCP tool descriptions from the prompt text
-        docs = []
-        ids = []
-        metadatas = []
-        current_server = ""
-        for line in all_tools.strip().split("\n"):
-            line = line.strip()
-            # Track which server section we're in (for context in descriptions)
-            if line.startswith("**") and line.endswith(":**"):
-                current_server = line.strip("*: ")
-            elif line.startswith("- ") and ":" in line:
-                # Format: "- tool_name: description"
-                name_desc = line[2:].split(":", 1)
-                if len(name_desc) == 2:
-                    name = name_desc[0].strip()
-                    desc = name_desc[1].strip()
+            # Parse MCP tool descriptions from the prompt text
+            wanted: Dict[str, tuple] = {}
+            current_server = ""
+            for line in (all_tools or "").strip().split("\n"):
+                line = line.strip()
+                # Track which server section we're in (for context in descriptions)
+                if line.startswith("**") and line.endswith(":**"):
+                    current_server = line.strip("*: ")
+                elif line.startswith("- ") and ":" in line:
+                    # Format: "- tool_name: description"
+                    name, desc = (x.strip() for x in line[2:].split(":", 1))
+                    if not name.startswith("mcp__"):
+                        continue  # viñeta dentro de una descripción, no una herramienta
                     # Include server identity in the indexed text so RAG can
                     # distinguish "list_emails for server-a" from "list_emails for server-b"
                     server_ctx = f" (server: {current_server})" if current_server else ""
-                    doc_text = f"Tool: {name}{server_ctx}\n{desc}"
-                    docs.append(doc_text)
-                    ids.append(f"mcp_{name}")
-                    metadatas.append({"tool_name": name, "tool_type": "mcp"})
+                    parts = name.split("__", 2)
+                    meta = {"tool_name": name, "tool_type": "mcp",
+                            "server_id": parts[1] if len(parts) == 3 else ""}
+                    wanted[f"mcp_{name}"] = (f"Tool: {name}{server_ctx}\n{desc}", meta)
 
-        if not docs:
-            return
+            have: Dict[str, tuple] = {}
+            try:
+                existing = self._collection.get(where={"tool_type": {"$in": ["mcp", "mcp_off"]}},
+                                                include=["documents", "metadatas"]) or {}
+                have = {i: (d, m) for i, d, m in zip(existing.get("ids") or [], existing.get("documents") or [],
+                                                     existing.get("metadatas") or [])}
+            except Exception as e:
+                logger.debug(f"MCP index read skipped: {e}")
 
-        embeddings = self._embed(docs)
-        self._collection.upsert(
-            ids=ids,
-            documents=docs,
-            embeddings=embeddings,
-            metadatas=metadatas,
-        )
-        logger.info(f"Indexed {len(docs)} MCP tools")
+            # Las que ya tienen el mismo texto no se recalculan; a lo más vuelven a activarse.
+            back = [i for i, v in wanted.items() if i in have and have[i][0] == v[0] and have[i][1] != v[1]]
+            if back:
+                self._collection.update(ids=back, metadatas=[wanted[i][1] for i in back])
+            changed = [i for i, v in wanted.items() if i not in have or have[i][0] != v[0]]
+            if changed:
+                docs = [wanted[i][0] for i in changed]
+                self._collection.upsert(ids=changed, documents=docs, embeddings=self._embed(docs),
+                                        metadatas=[wanted[i][1] for i in changed])
+            # Las de un servidor que no está conectado se apagan en vez de borrarse:
+            # al arrancar, los servidores se conectan de a poco y vuelven enseguida.
+            stale = [i for i, (_, m) in have.items() if i not in wanted and m.get("tool_type") != "mcp_off"]
+            if stale:
+                self._collection.update(ids=stale, metadatas=[{**have[i][1], "tool_type": "mcp_off"} for i in stale])
+            self._mcp_generation = gen
+            logger.info(f"Indexed MCP tools: {len(wanted)} total, {len(changed)} updated, {len(stale)} off")
+
+    def retrieve_from_server(self, server_id: str, query: str, k: int = 25) -> List[str]:
+        """RUFFS: las más parecidas de UN servidor (sin competir con los demás)."""
+        try:
+            res = self._collection.query(query_embeddings=self._embed([query]), n_results=k,
+                                         where={"$and": [{"server_id": server_id}, {"tool_type": "mcp"}]},
+                                         include=["metadatas"])
+            return [m["tool_name"] for ml in (res or {}).get("metadatas") or [] for m in ml if m.get("tool_name")]
+        except Exception as e:
+            logger.debug(f"Server retrieval failed ({server_id}): {e}")
+            return []
 
     def retrieve(self, query: str, k: int = 8) -> List[str]:
         """Retrieve the top-K most relevant tool names for a query."""
@@ -284,6 +301,7 @@ class ToolIndex:
             results = self._collection.query(
                 query_embeddings=query_embedding,
                 n_results=min(k, self._collection.count() or k),
+                where={"tool_type": {"$ne": "mcp_off"}},
                 include=["metadatas", "distances"],
             )
             if not results or not results.get("metadatas"):
@@ -555,7 +573,7 @@ _SERVER_ALIASES = {
                    "pestaña", "pestañas", "página web", "pagina web", "sitio web", "mercadolibre",
                    "mercado libre",
                    # plataformas de inversión: el MCP «inversiones» las lee con el navegador
-                   "racional", "fintual", "interactive brokers", "ibkr", "yahoo finance", "investing.com"),
+                   "racional", "fintual", "xtb", "interactive brokers", "ibkr", "yahoo finance", "investing.com"),
     "ghidra": ("ghidra",),
     "rea": ("rea", "reverse engineering"),
     "agent_desktop": ("agent desktop", "agent-desktop"),
@@ -568,7 +586,7 @@ _SERVER_ALIASES = {
     # RUFFS: revisar y recomendar inversiones (mcp_servers/investment_advisor)
     "inversiones": ("inversión", "inversion", "inversiones", "invertir", "invierto", "invierte", "acciones",
                     "etf", "etfs", "fondo mutuo", "fondos mutuos", "portafolio", "cartera de inversión",
-                    "bolsa de valores", "broker", "racional", "fintual", "interactive brokers", "ibkr",
+                    "bolsa de valores", "broker", "racional", "fintual", "trii", "xtb", "interactive brokers", "ibkr",
                     "dividendo", "dividendos", "stop loss", "stop-loss", "ticker", "tickers", "rsi",
                     "tipo de cambio", "investment", "investments", "portfolio", "stocks",
                     # alertas de precio (manage_alerts)
@@ -576,6 +594,30 @@ _SERVER_ALIASES = {
                     "alertas de inversión", "alerta de inversion", "alertas de inversion", "cotización",
                     "cotizacion", "bitcoin", "cripto", "criptomoneda", "price alert"),
 }
+# De los servidores grandes, las que hacen falta casi siempre para empezar.
+_SERVER_CORE_TOOLS = {
+    "rea": ("inspect_artifact", "extract_artifact", "open_binary", "binary_overview", "list_strings",
+            "search_strings", "inspect_byte_entropy", "inspect_signature", "inspect_yara_matches",
+            "inspect_pe_imports", "guided_workflows", "search_guidance"),
+}
+_PATH_RE = re.compile(r'"?[a-z]:\\[^"\n]*?\.([a-z0-9]{1,5})\b"?|"[^"\n]*[\\/][^"\n]*"', re.I)
+
+
+def _clean_for_search(query: str) -> str:
+    """Las rutas de archivo solo aportan ruido: queda su extensión."""
+    return re.sub(r"\s+", " ", _PATH_RE.sub(lambda m: f" {m.group(1)} file " if m.group(1) else " ", query or "")).strip()
+
+
+def _rank_by_words(sid: str, tools, query: str) -> List[str]:
+    """Orden por palabras en común, sin índice (rápido y siempre disponible)."""
+    words = {w for w in re.findall(r"[a-záéíóúñ0-9]{3,}", _clean_for_search(query).lower())}
+
+    def score(t):
+        name, desc = str(t.get("name") or "").lower(), str(t.get("description") or "").lower()
+        return -sum(3 * (w[:5] in name) + (w[:5] in desc) for w in words)
+    return [f"mcp__{sid}__{t['name']}" for t in sorted((t for t in tools or [] if t.get("name")), key=score)]
+
+
 # Alias tan inequívocos que basta verlos en el prompt de sistema (p. ej. la
 # persona «Computer Ruffs») para incluir el servidor.
 _STRONG_ALIASES = {"computer ruffs", "computer use"}
@@ -691,11 +733,19 @@ def expand_mcp_selection(selected, query: str, mcp_mgr, tool_idx=None, extra_tex
             continue
         if len(names) <= _SMALL_SERVER_MAX_TOOLS:
             out.update(names)
-        elif mentioned and tool_idx is not None:
-            try:
-                ranked = tool_idx.retrieve(query, k=120)
-            except Exception:
-                ranked = []
-            prefix = f"mcp__{sid}__"
-            out.update([n for n in ranked if n.startswith(prefix)][:_BIG_SERVER_TOP])
+        elif mentioned:
+            # Nombrado por el usuario: sus herramientas llegan SIEMPRE, aunque el
+            # índice falle, esté al día a medias o se demore.
+            known = set(names)
+            core = [f"mcp__{sid}__{n}" for k, tools_ in _SERVER_CORE_TOOLS.items() if k in (key, base) for n in tools_]
+            picked = [n for n in core if n in known]
+            if tool_idx is not None:
+                try:
+                    picked += [n for n in tool_idx.retrieve_from_server(sid, _clean_for_search(query), _BIG_SERVER_TOP)
+                               if n in known]
+                except Exception:
+                    logger.debug("retrieve_from_server falló", exc_info=True)
+            if len(set(picked)) < _BIG_SERVER_TOP:
+                picked += _rank_by_words(sid, tools, query)
+            out.update(list(dict.fromkeys(picked))[:_BIG_SERVER_TOP])
     return out

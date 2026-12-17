@@ -12,9 +12,10 @@ exactos y arma el reporte. Las reglas de orquestación están en [AGENT_WORKFLOW
 
 ```
 investment_advisor/
-├── server.py           # FastMCP: las 7 herramientas y sus instrucciones (stdio)
+├── server.py           # FastMCP: las herramientas y sus instrucciones (stdio)
 ├── models.py           # Pydantic: validación y normalización de números de la web
 ├── finance_engine.py   # yfinance + pandas/numpy: indicadores, tipo de cambio, plan de compra
+├── platforms.py        # Fintual, Racional, trii y XTB: datos públicos y comisiones
 ├── database.py         # SQLite (portfolio.db): portafolio, datos web, caché, planes, reportes
 ├── report_builder.py   # Reporte ejecutivo Markdown/HTML
 ├── requirements.txt
@@ -32,6 +33,7 @@ investment_advisor/
 | `get_market_data(tickers, period="3mo")` | Precio, variación diaria, máximo y mínimo de 52 semanas, volumen promedio, PER, rentabilidad por dividendo, beta, SMA 20/50/200, RSI 14, ATR 14, volatilidad anual, caída máxima y señales. Los tickers inválidos vuelven con `ok:false` sin afectar al resto. |
 | `get_fx_rate(base_currency="USD", target_currency="CLP")` | Tipo de cambio en tiempo real (Yahoo; respaldo open.er-api.com). Para USD/CLP agrega el dólar observado del Banco Central. |
 | `ingest_web_scraped_assets(platform_name, raw_assets_json)` | Puente con playwright-mcp: valida y guarda (24 h) lo leído en la web: disponibilidad, comisiones, fracciones, mínimos, valor cuota de fondos. Acepta números con formato local («US$ 1.234,56», «0,5 %»). |
+| `check_platform(platform=None, assets=None)` | *(nueva)* Conexión con Fintual (valor cuota y rentabilidad de sus fondos), Racional (disponibilidad y comisión), trii y XTB (comisiones), más los pasos para leer la cartera. Sin `platform` compara las cuatro. |
 | `manage_portfolio(action, asset_data=None)` | `get` (con valor de hoy, ganancia y alertas de concentración), `upsert` y `delete`. |
 | `calculate_allocation_plan(total_budget, currency, risk_profile, candidate_tickers, allow_fractional=True, platform=None, max_weight_pct=None)` | Monto y unidades exactas por activo, sin pasarse del presupuesto, con stop-loss y objetivo. |
 | `generate_investment_report(report_title, user_goal, allocation_plan_json, market_thesis, output_format="markdown")` | Reporte ejecutivo guardado en `reports/` y devuelto al agente. |

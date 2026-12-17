@@ -112,10 +112,17 @@ class TurnToolGuard:
         self._round_calls = 0
         self._round_blocked = 0
         self.total_blocked = 0
+        self.denied = 0
 
     @staticmethod
     def signature(tool: str, content: str) -> str:
         return f"{tool}\x00{_normalize_args(content)}"
+
+    def note_denied(self) -> None:
+        """Llamada a una herramienta que no se ofreció: ronda sin progreso."""
+        self._round_calls += 1
+        self._round_blocked += 1
+        self.denied += 1
 
     def start_round(self) -> None:
         self._round_calls = 0

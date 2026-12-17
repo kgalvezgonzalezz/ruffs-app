@@ -1,6 +1,10 @@
 // RUFFS: interfaz en español. Texto exacto de la interfaz (en inglés) → español.
 // Lo aplica i18n.js a la interfaz (nunca a mensajes del chat ni documentos).
 export default {
+  "Needs authorization": "Falta autorizar",
+  "needs auth": "falta autorizar",
+  "Reconnect": "Reconectar",
+  "Authorize": "Autorizar",
 "— return home to Ithaca 1pm tmrw": "— dentista mañana a las 15:00",
 "(Recommended: Local Endpoint)": "(Recomendado: endpoint local)",
 "(Today)": "(Hoy)",

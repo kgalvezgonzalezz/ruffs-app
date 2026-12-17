@@ -161,6 +161,8 @@ if AUTH_ENABLED:
     AUTH_EXEMPT_EXACT = {
         # RUFFS: vuelta de Google (OAuth); el «state» de un solo uso identifica al usuario
         "/api/google/oauth/callback",
+        # RUFFS: vuelta de un MCP remoto (trii…); también la protege su «state» de un solo uso
+        "/api/mcp/oauth/remote-callback",
         "/api/auth/setup",
         "/api/auth/signup",
         "/api/auth/login",
@@ -1451,6 +1453,15 @@ async def _startup_event():
             logger.warning("User MCP startup timed out (non-critical)")
         except BaseException as e:
             logger.warning(f"MCP startup failed (non-critical): {type(e).__name__}: {e}")
+        # RUFFS: deja el índice de herramientas al día aquí y no en el primer mensaje.
+        try:
+            from src.agent_loop import _load_mcp_disabled_map
+            from src.tool_index import get_tool_index
+            idx = await asyncio.to_thread(get_tool_index)
+            if idx:
+                await asyncio.to_thread(idx.index_mcp_tools, mcp_manager, _load_mcp_disabled_map())
+        except Exception as e:
+            logger.warning(f"MCP tool indexing failed (non-critical): {type(e).__name__}: {e}")
 
     _startup_tasks.append(asyncio.create_task(_startup_mcp_connections()))
 

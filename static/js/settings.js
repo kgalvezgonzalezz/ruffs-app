@@ -7,6 +7,7 @@ import { makeWindowDraggable } from './windowDrag.js';
 import { clearDockSide } from './modalSnap.js';
 import { sortModelIds } from './modelSort.js';
 import { isAltGrEvent } from './platform.js';
+import { authorizeButton, bindAuthorize } from './mcpAuth.js';
 
 let initialized = false;
 let modalEl = null;
@@ -5018,7 +5019,7 @@ async function initUnifiedIntegrations() {
               <span style="font-size:11px;opacity:0.7">${statusText}</span>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-              ${srv.needs_oauth ? `<a href="/api/mcp/oauth/authorize/${srv.id}" target="_blank" class="admin-btn-sm" style="background:var(--red);color:#fff;text-decoration:none">Authorize</a>` : ''}
+              ${srv.needs_oauth ? authorizeButton(srv, 'admin-btn-sm') : ''}
               <button class="admin-btn-sm" id="uf-mcp-reconnect">Reconnect</button>
               <button class="admin-btn-sm" id="uf-mcp-toggle">${srv.is_enabled ? 'Disable' : 'Enable'}</button>
               <button class="admin-btn-sm" id="uf-mcp-cancel" style="opacity:0.7">Close</button>
@@ -5026,6 +5027,8 @@ async function initUnifiedIntegrations() {
             </div>
             <div id="uf-mcp-tools-panel"></div>
           </div>`;
+        bindAuthorize(formEl, (t, bad) => { const m = el('uf-mcp-msg'); if (m) { m.textContent = t; m.style.color = bad ? 'var(--red)' : ''; } },
+          async () => { await renderList(); showMcpForm(editId); });
         // Reconnect
         el('uf-mcp-reconnect').addEventListener('click', async () => {
           const msg = el('uf-mcp-msg'); msg.textContent = 'Reconnecting...';

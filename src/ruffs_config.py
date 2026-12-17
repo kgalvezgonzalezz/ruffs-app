@@ -82,3 +82,9 @@ AGENT_MAX_COST_USD = _env_float("RUFFS_AGENT_MAX_COST_USD", 1.0)
 TOOL_MEMORY_ENABLED = _env_bool("RUFFS_TOOL_MEMORY", True)
 TOOL_MEMORY_OUTPUT_CHARS = _env_int("RUFFS_TOOL_MEMORY_OUTPUT_CHARS", 700, minimum=0)
 TOOL_MEMORY_MAX_CHARS = _env_int("RUFFS_TOOL_MEMORY_MAX_CHARS", 6000, minimum=500)
+
+
+# Ficha pública de RUFFS para los MCP remotos que no registran clientes al vuelo
+# (trii). Aún no está publicada: mientras esté vacía, trii no se ofrece en
+# Ajustes → Integraciones. El archivo a publicar es docs/oauth/ruffs-client.json.
+MCP_CLIENT_METADATA_URL = os.environ.get("RUFFS_MCP_CLIENT_METADATA_URL", "").strip()

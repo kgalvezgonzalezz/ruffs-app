@@ -58,8 +58,21 @@ moderado. ¿Qué compro?»*
 - `get_market_data(tickers=[...], period="1y")` y descarta lo que no tenga datos.
 - Lee las señales (RSI, tendencia, volatilidad, caída desde el máximo) y explícalas en simple.
 
-### 5. Verificar en la plataforma (playwright-mcp)
-Para cada plataforma que el usuario usará:
+### 5. Verificar en la plataforma
+**Fintual, Racional, trii y XTB:** usa primero `check_platform(platform="Racional", assets=["VOO"])`. No
+necesita cuenta y deja los datos guardados para el plan:
+
+| Plataforma | Automático con `check_platform` | Cartera del usuario |
+|---|---|---|
+| Fintual | Valor cuota, rentabilidad, volatilidad y costos de sus fondos | Navegador, con la sesión que inicia el usuario |
+| Racional | Disponibilidad y comisión de cada acción o ETF | Navegador, con la sesión que inicia el usuario |
+| trii | Comisiones | Navegador, con la sesión que inicia el usuario |
+| XTB | Comisiones (cerró su API en marzo de 2025) | Navegador, con la sesión que inicia el usuario |
+
+En trii y XTB la disponibilidad no queda verificada: dilo. El precio de las acciones viene siempre de
+`get_market_data`.
+
+**Otras plataformas, o datos que falten (playwright-mcp):**
 - `browser_navigate` a la plataforma o a su página pública de instrumentos/comisiones.
 - `browser_snapshot` y lee: si cada ticker está **disponible**, la **comisión** por compra, si permite
   **fracciones**, el **monto mínimo** y, para fondos (Fintual, fondos mutuos), el **valor cuota**, la
@@ -105,8 +118,10 @@ Para cada plataforma que el usuario usará:
 | Situación | Primero | Después |
 |---|---|---|
 | «¿Cómo está Apple?» | — | `get_market_data(["AAPL"])` |
-| «¿Está VOO en Racional y cuánto cobran?» | playwright-mcp: abrir Racional y leer | `ingest_web_scraped_assets` |
-| «¿Cuánto rinde el fondo Risky Norris?» | playwright-mcp: leer la ficha en fintual.cl | `ingest_web_scraped_assets` |
+| «¿Está VOO en Racional y cuánto cobran?» | — | `check_platform("Racional", ["VOO"])` |
+| «¿Cuánto rinde el fondo Risky Norris?» | — | `check_platform("Fintual", ["Risky Norris"])` |
+| «¿Dónde me sale más barato comprar?» | — | `check_platform()` compara las cuatro |
+| «Revisa mi cartera de XTB» | `check_platform("XTB")` y playwright-mcp | `manage_portfolio("upsert", ...)` |
 | «¿A cuánto está el dólar?» | — | `get_fx_rate("USD", "CLP")` |
 | «Tengo 500 mil, ¿en qué invierto?» | preguntar perfil/plazo/plataforma | pasos 2 → 7 |
 | «Compré 3 VOO a 640» | — | `manage_portfolio("upsert", ...)` |

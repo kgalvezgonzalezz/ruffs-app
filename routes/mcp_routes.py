@@ -125,6 +125,9 @@ def setup_mcp_routes(mcp_manager: McpManager):
                 needs_oauth = False
                 if oauth_cfg:
                     needs_oauth = _mcp_oauth_token_missing(oauth_cfg, strict=False)
+                # RUFFS: servidor remoto que pide iniciar sesión (src/mcp_oauth.py)
+                remote_oauth = oauth_cfg is None and status.get("status") == "needs_oauth"
+                needs_oauth = needs_oauth or remote_oauth
                 disabled_list = json.loads(srv.disabled_tools) if srv.disabled_tools else []
                 total_tools = status.get("tool_count", 0)
                 result.append({
@@ -143,6 +146,7 @@ def setup_mcp_routes(mcp_manager: McpManager):
                     "error": status.get("error"),
                     "has_oauth": oauth_cfg is not None,
                     "needs_oauth": needs_oauth,
+                    "remote_oauth": remote_oauth,
                 })
             return result
         finally:
@@ -276,14 +280,16 @@ def setup_mcp_routes(mcp_manager: McpManager):
             )
 
         status = mcp_manager.get_server_status(server_id)
+        remote_oauth = status.get("status") == "needs_oauth"
         return {
             "id": server_id,
             "name": name,
+            "remote_oauth": remote_oauth,
             "connected": connected,
             "status": "needs_oauth" if needs_oauth else status.get("status", "disconnected"),
             "tool_count": status.get("tool_count", 0),
             "error": "OAuth authorization required" if needs_oauth else status.get("error"),
-            "needs_oauth": needs_oauth,
+            "needs_oauth": needs_oauth or remote_oauth,
         }
 
     @router.post("/servers/{server_id}/reconnect")
@@ -372,6 +378,9 @@ def setup_mcp_routes(mcp_manager: McpManager):
                 raise HTTPException(404, "Server not found")
 
             await mcp_manager.disconnect_server(server_id)
+            if srv.transport == "http":
+                from src import mcp_oauth
+                mcp_oauth.forget(server_id, srv.url)
 
             db.delete(srv)
             db.commit()
@@ -430,6 +439,74 @@ def setup_mcp_routes(mcp_manager: McpManager):
             return {"id": server_id, "disabled_count": len(disabled)}
         finally:
             db.close()
+
+    # ── RUFFS: inicio de sesión en MCP remotos (trii…), ver src/mcp_oauth.py ──
+
+    def _is_local(request: Request) -> bool:
+        return (request.url.hostname or "") in ("localhost", "127.0.0.1", "::1")
+
+    async def _start_remote(server_id: str) -> str:
+        from src import mcp_oauth
+        db = SessionLocal()
+        try:
+            srv = db.query(McpServer).filter(McpServer.id == server_id).first()
+            if not srv:
+                raise HTTPException(404, "Server not found")
+            if srv.transport != "http" or not srv.url:
+                raise HTTPException(400, "Este servidor no usa inicio de sesión remoto")
+            name, url = srv.name, srv.url
+            # Autorizarlo es querer usarlo: que se conecte solo en cada arranque.
+            if not srv.is_enabled:
+                srv.is_enabled = True
+                db.commit()
+        finally:
+            db.close()
+        try:
+            return await mcp_oauth.start(mcp_manager, server_id, name, url)
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+
+    @router.post("/oauth/remote-start/{server_id}")
+    async def remote_oauth_start(server_id: str, request: Request):
+        """Devuelve la página del servicio donde el usuario inicia sesión."""
+        require_admin(request)
+        return {"auth_url": await _start_remote(server_id), "local": _is_local(request)}
+
+    async def _finish_remote(params: dict) -> HTMLResponse:
+        from src import mcp_oauth
+        try:
+            r = await mcp_oauth.finish(mcp_manager, params)
+        except ValueError as e:
+            return HTMLResponse(_oauth_result_page("No se autorizó", str(e)), status_code=400)
+        if r["connected"]:
+            return HTMLResponse(_oauth_result_page(
+                "Acceso autorizado", f"{r.get('name', 'El servicio')} quedó conectado con {r.get('tool_count', 0)} "
+                "herramientas. Ya puedes cerrar esta ventana.", success=True))
+        return HTMLResponse(_oauth_result_page(
+            "No se pudo conectar", str(r.get("error") or "Prueba «Reconectar» en Ajustes → Integraciones.")), status_code=502)
+
+    @router.get("/oauth/remote-callback")
+    async def remote_oauth_callback(request: Request):
+        # Sin sesión a propósito: vuelve al navegador del sistema, que puede no
+        # tenerla. Lo protege el «state» aleatorio de un solo uso.
+        return await _finish_remote(dict(request.query_params))
+
+    @router.get("/oauth/remote-authorize/{server_id}")
+    async def remote_oauth_authorize(server_id: str, request: Request):
+        """Desde otro equipo (el teléfono): página para pegar la dirección de vuelta."""
+        require_admin(request)
+        auth_url = await _start_remote(server_id)
+        if not auth_url:
+            return HTMLResponse(_oauth_result_page("Acceso autorizado", "Ya estaba conectado.", success=True))
+        if _is_local(request):
+            return RedirectResponse(auth_url)
+        return HTMLResponse(_remote_authorize_page(auth_url))
+
+    @router.post("/oauth/remote-exchange")
+    async def remote_oauth_exchange(request: Request, callback_url: str = Form(...)):
+        require_admin(request)
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(callback_url.strip()).query)
+        return await _finish_remote({k: v[0] for k, v in params.items()})
 
     # ── OAuth flow for Google MCP servers ──────────────────────────
 
@@ -598,6 +675,32 @@ def setup_mcp_routes(mcp_manager: McpManager):
             db.close()
 
     return router
+
+
+def _remote_authorize_page(auth_url: str) -> str:
+    url = html.escape(auth_url, quote=True)
+    return f"""<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autorizar — RUFFS</title>
+<style>
+  body {{ font-family: system-ui, sans-serif; background: #0b0b14; color: #e6e6f0; margin: 0; padding: 24px;
+    display: flex; justify-content: center; align-items: center; min-height: 100vh; box-sizing: border-box; }}
+  .card {{ background: #15152a; border: 1px solid #2b2b4a; border-radius: 14px; padding: 24px; max-width: 480px; }}
+  a.go, button {{ display: block; width: 100%; box-sizing: border-box; text-align: center; padding: 12px; border: 0;
+    border-radius: 10px; background: #6d5cff; color: #fff; font-size: 16px; text-decoration: none; }}
+  input {{ width: 100%; box-sizing: border-box; padding: 12px; margin: 8px 0 12px; border-radius: 10px;
+    border: 1px solid #2b2b4a; background: #0b0b14; color: #e6e6f0; font-size: 16px; }}
+</style></head><body><div class="card">
+  <h2>Autorizar el acceso</h2>
+  <p>1. Abre la página del servicio e inicia sesión ahí. RUFFS no ve tu contraseña.</p>
+  <a class="go" href="{url}" target="_blank" rel="noopener">Abrir la página del servicio</a>
+  <p>2. Al terminar, el navegador mostrará una página que no carga (empieza con <b>http://localhost</b>). Es normal:
+     copia su dirección completa y pégala aquí.</p>
+  <form method="post" action="/api/mcp/oauth/remote-exchange">
+    <input name="callback_url" required autocomplete="off" placeholder="http://localhost…">
+    <button type="submit">Terminar</button>
+  </form>
+</div></body></html>"""
 
 
 def _oauth_authorize_page(auth_url: str, server_id: str, host: str) -> str:

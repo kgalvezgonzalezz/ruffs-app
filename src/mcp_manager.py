@@ -102,8 +102,12 @@ class McpManager:
         args: Optional[List[str]] = None,
         env: Optional[Dict[str, str]] = None,
         url: Optional[str] = None,
+        oauth_flow: Any = None,
     ) -> bool:
-        """Connect to an MCP server via stdio or SSE transport."""
+        """Connect to an MCP server via stdio or SSE transport.
+
+        ``oauth_flow``: inicio de sesión en curso (src/mcp_oauth.py); sin él, un
+        servidor que pida autorización queda en «needs_oauth»."""
         if transport == "stdio":
             command, args = _expand_placeholders(command, args)
             # RUFFS: el MCP de Playwright usa el navegador de RUFFS (el del panel
@@ -131,13 +135,16 @@ class McpManager:
         # conexión podía quedarse esperando para siempre (initialize() sin
         # timeout) y bloquear el resto.
         timeout = _connect_timeout(command, args)
+        if oauth_flow is not None:
+            from src.mcp_oauth import AUTH_TIMEOUT
+            timeout = AUTH_TIMEOUT + 60
         try:
             if transport == "stdio":
                 coro = self._connect_stdio(server_id, name, _resolve_command(command), args or [], env or {})
             elif transport == "sse":
                 coro = self._connect_sse(server_id, name, url)
             elif transport in ("http", "streamable_http", "streamable-http"):
-                coro = self._connect_http(server_id, name, url)
+                coro = self._connect_http(server_id, name, url, oauth_flow)
             else:
                 logger.error(f"Unknown MCP transport: {transport}")
                 self._connections[server_id] = {"status": "error", "error": f"Transporte desconocido: {transport}", "name": name}
@@ -156,6 +163,11 @@ class McpManager:
             self._generation += 1
             return False
         except Exception as e:
+            # RUFFS: no es un fallo, falta que el usuario inicie sesión.
+            if self._connections.get(server_id, {}).get("status") == "needs_oauth":
+                logger.info(f"MCP {name} ({server_id}): falta autorizar el acceso en Ajustes → Integraciones")
+                self._generation += 1
+                return False
             logger.error(f"Failed to connect MCP server {name} ({server_id}): {e}")
             error_message = _format_mcp_connection_error(name, command or "", args or [], e)
             self._connections[server_id] = {"status": "error", "error": error_message, "name": name, "command": command or "", "args": list(args or [])}
@@ -279,7 +291,7 @@ class McpManager:
             self._connections[server_id] = {"status": "error", "error": "mcp package not installed", "name": name}
             return False
 
-    async def _connect_http(self, server_id: str, name: str, url: str) -> bool:
+    async def _connect_http(self, server_id: str, name: str, url: str, oauth_flow: Any = None) -> bool:
         """RUFFS: transporte HTTP ("streamable HTTP"), el estándar actual de los
         servidores MCP remotos. Odysseus solo tenía stdio y SSE, y los remotos
         había que conectarlos a través de un proxy como mcp-remote."""
@@ -294,9 +306,18 @@ class McpManager:
             self._connections[server_id] = {"status": "error", "error": "mcp package not installed", "name": name}
             return False
 
+        from src import mcp_oauth
+
+        def _needs_auth():
+            self._connections[server_id] = {"status": "needs_oauth", "name": name, "transport": "http", "url": url,
+                                            "error": "Falta autorizar el acceso: pulsa «Autorizar» en Ajustes → Integraciones."}
+
+        self._connections.pop(server_id, None)
+        auth = mcp_oauth.RemoteProvider(server_id, url, oauth_flow, _needs_auth)
         stack = AsyncExitStack()
         try:
-            read_stream, write_stream, _get_session_id = await stack.enter_async_context(streamablehttp_client(url))
+            read_stream, write_stream, _get_session_id = await stack.enter_async_context(
+                streamablehttp_client(url, auth=auth))
             session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
             await session.initialize()
             tools_result = await session.list_tools()
@@ -307,7 +328,7 @@ class McpManager:
             "name": t.name,
             "description": t.description or "",
             "input_schema": t.inputSchema if hasattr(t, "inputSchema") else {},
-        } for t in tools_result.tools]
+        } for t in mcp_oauth.visible_tools(url, tools_result.tools)]
         self._sessions[server_id] = session
         self._stacks[server_id] = stack
         self._tools[server_id] = tools
@@ -402,6 +423,8 @@ class McpManager:
                 sid = cfg.get("server_id")
                 if sid in self._connected_ids:
                     continue
+                if self._connections.get(sid, {}).get("status") == "needs_oauth":
+                    continue  # reintentar no sirve: falta que el usuario inicie sesión
                 try:
                     if await self.connect_server(**cfg):
                         logger.info(f"MCP: {cfg.get('name')} conectado al reintentar")
@@ -483,6 +506,10 @@ class McpManager:
 
         output = "\n".join(output_parts)
         is_error = getattr(result, 'isError', False)
+        # RUFFS: varios servidores (el de correo, entre ellos) devuelven el error
+        # como texto normal; se mostraba «✓ listo» y el freno de bucles no lo veía.
+        if not is_error and output.lstrip().startswith("Error:") and len(output) < 2000:
+            is_error = True
 
         result_dict = {
             "stdout": output if not is_error else "",
@@ -597,8 +624,15 @@ class McpManager:
     _cached_prompt_desc = None
     _cached_prompt_desc_key = None
 
-    def get_tool_descriptions_for_prompt(self, disabled_map: Optional[Dict[str, set]] = None) -> str:
-        """Generate text describing MCP tools for the agent system prompt. Cached."""
+    def get_tool_descriptions_for_prompt(self, disabled_map: Optional[Dict[str, set]] = None,
+                                         only: Optional[set] = None) -> str:
+        """Generate text describing MCP tools for the agent system prompt. Cached.
+
+        ``only`` (RUFFS): describe solo las herramientas que el modelo recibe de
+        verdad en este turno. Describirlas todas (556) sin poder llamarlas lo
+        confundía: las buscaba, no las encontraba y llamaba a otra."""
+        if only is not None:
+            return self._describe_selected(disabled_map, only)
         cache_key = (
             frozenset((k, frozenset(v)) for k, v in (disabled_map or {}).items()),
             len(self._tools),
@@ -642,3 +676,29 @@ class McpManager:
         self._cached_prompt_desc = result
         self._cached_prompt_desc_key = cache_key
         return result
+
+    def _describe_selected(self, disabled_map, only: set) -> str:
+        by_server: Dict[str, List[str]] = {}
+        rest = set()
+        for t in self.get_all_tools(disabled_map):
+            if t.get("is_disabled") or (self.is_builtin(t["server_id"]) and t["server_id"] != "builtin_browser"):
+                continue
+            if t["qualified_name"] not in only:
+                rest.add(t["server_name"])
+                continue
+            identity = self._connections.get(t["server_id"], {}).get("identity", "")
+            label = f"{t['server_name']} ({identity})" if identity else t["server_name"]
+            desc = t["description"][:120] + ("..." if len(t["description"]) > 120 else "")
+            by_server.setdefault(label, []).append(f"  - {t['qualified_name']}: {desc}")
+        rest -= {label for label in by_server}
+        lines = []
+        if by_server:
+            lines.append("\n\nExternal MCP tools available in this turn. Call them through native function calling "
+                         "with the exact name shown:")
+            for label, rows in by_server.items():
+                lines.append(f"\n**{label}:**")
+                lines += rows
+        if rest:
+            lines.append("\n\nOther connected MCP servers, NOT loaded in this turn (if the task needs one, tell the user "
+                         "to mention it by name): " + ", ".join(sorted(rest)) + ".")
+        return "\n".join(lines)

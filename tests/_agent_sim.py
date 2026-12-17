@@ -93,6 +93,37 @@ def alternating_loop() -> dict:
     return {"calls": calls["n"]}
 
 
+def unoffered_loop() -> dict:
+    """Como en uso real: se pide analizar un ZIP y el modelo insiste con una
+    herramienta de correo que nadie le ofreció, entre comandos válidos."""
+    import src.agent_loop as al
+    ran, seen = [], []
+
+    async def fake_exec(block, **kw):
+        ran.append(block.tool_type)
+        return f"{block.tool_type}: ok", {"output": "ok", "exit_code": 0}
+    al.execute_tool_block = fake_exec
+    calls = {"n": 0}
+
+    async def fake_llm(candidates, messages, **kwargs):
+        calls["n"] += 1
+        seen.append(" ".join(str(m.get("content")) for m in messages[-3:]))
+        if not kwargs.get("tools"):
+            yield "data: " + json.dumps({"delta": "No pude usar REA: no está conectado."}) + "\n\n"
+        else:
+            yield "data: " + json.dumps({"delta": "Ahora sí, el REA:"}) + "\n\n"
+            c = [{"id": "a", "name": "mark_email_read", "arguments": "{}"}]
+            if calls["n"] % 2:
+                c.append({"id": "b", "name": "web_search", "arguments": json.dumps({"query": f"zip {calls['n']}"})})
+            yield "data: " + json.dumps({"type": "tool_calls", "calls": c}) + "\n\n"
+        yield "data: [DONE]\n\n"
+    al.stream_llm_with_fallback = fake_llm
+    text = asyncio.run(_run(al, [{"role": "user", "content": "analiza este archivo con el rea mcp"}], max_rounds=40,
+                            relevant_tools={"web_search", "web_fetch"}))
+    return {"calls": calls["n"], "ran": sorted(set(ran)), "told": any("NO EJECUTADA" in x for x in seen),
+            "answer": "No pude usar REA" in text}
+
+
 def dsml() -> dict:
     import src.agent_tools  # noqa: F401  (orden de importación)
     from src.tool_parsing import parse_tool_blocks, strip_tool_blocks
@@ -113,5 +144,5 @@ if __name__ == "__main__":
     import logging
     logging.disable(logging.CRITICAL)
     result = {"cost_cap": cost_cap, "repeat_guard": repeat_guard, "dsml": dsml,
-              "alternating_loop": alternating_loop}[sys.argv[1]]()
+              "alternating_loop": alternating_loop, "unoffered_loop": unoffered_loop}[sys.argv[1]]()
     print("RESULT " + json.dumps(result))

@@ -188,7 +188,23 @@ def catalog() -> list[dict]:
             "args": ["-y", "mcp-remote@0.16.0", "https://mcp.heygen.com/mcp/hyperframes/"],
             "package": "mcp.heygen.com/mcp/hyperframes",
         },
-    ]
+    ] + _trii_entry()
+
+
+def _trii_entry() -> list[dict]:
+    """MCP oficial de trii (acciones de Chile y EE. UU.). Pide iniciar sesión en
+    trii; RUFFS solo solicita permisos de lectura (src/mcp_oauth.py). trii exige una
+    ficha pública de RUFFS: sin ella rechaza la conexión, así que no se ofrece."""
+    from src import ruffs_config
+    if not ruffs_config.MCP_CLIENT_METADATA_URL:
+        return []
+    return [{
+        "key": "trii",
+        "name": "trii (tu cartera de acciones, solo lectura; pide iniciar sesión)",
+        "transport": "http",
+        "url": "https://mcp.trii.ws/mcp",
+        "package": "mcp.trii.ws",
+    }]
 
 
 def _enabled() -> bool:
@@ -241,9 +257,10 @@ def seed_mcp_catalog(force: bool = False) -> int:
             db.add(McpServer(
                 id=sid,
                 name=entry["name"],
-                transport="stdio",
-                command=entry["command"],
-                args=json.dumps(entry["args"]),
+                transport=entry.get("transport", "stdio"),
+                command=entry.get("command"),
+                args=json.dumps(entry.get("args") or []),
+                url=entry.get("url"),
                 env=json.dumps(entry.get("env") or {}),
                 is_enabled=enabled,
             ))
