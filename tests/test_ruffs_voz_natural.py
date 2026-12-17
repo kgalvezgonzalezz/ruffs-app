@@ -72,10 +72,12 @@ def test_synthesize_payload_voice_and_format(monkeypatch):
     assert sent["payload"]["voice"] == "Kore" and sent["payload"]["response_format"] == "wav"
     assert "speed" not in sent["payload"]
     assert audio[:4] == b"RIFF"
-    # Sin modelo elegido → el recomendado gratis; sin voz → la suya por defecto.
+    # Sin modelo elegido → el recomendado gratis (Fish Audio), siempre con una
+    # voz fija (sin ella Fish cambiaba de voz en cada lectura).
     OT.synthesize("Hola", "", "", 1.25)
     assert sent["payload"]["model"] == OT.DEFAULT_MODEL
-    assert "voice" not in sent["payload"] and sent["payload"]["speed"] == 1.25
+    from src import voice_clones as VC
+    assert sent["payload"]["voice"] == VC.DEFAULT_FISH_VOICE and sent["payload"]["speed"] == 1.25
 
 
 def test_synthesize_errors_are_clear(monkeypatch):

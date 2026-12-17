@@ -13,6 +13,7 @@ son gratis (terminan en «:free»). Este módulo:
 from __future__ import annotations
 
 import io
+import re
 import logging
 import threading
 import time
@@ -135,6 +136,10 @@ def _pick_format(info: Optional[dict]) -> str:
     return formats[0]
 
 
+def is_fish(model_id: str) -> bool:
+    return (model_id or "").startswith("fish-audio/")
+
+
 class OpenRouterTTSError(Exception):
     pass
 
@@ -151,7 +156,20 @@ def synthesize(text: str, model: str = "", voice: str = "", speed: float = 1.0,
     fmt = _pick_format(info)
     payload: Dict[str, Any] = {"model": model, "input": text, "response_format": fmt}
     voices = (info or {}).get("voices") or []
-    if voice and (not voices or voice in voices):
+    if is_fish(model):
+        # RUFFS: sin voz, Fish Audio puede usar una distinta en cada lectura.
+        # Siempre una fija: la clonada («clone:<id>»), un id de Fish Audio o la
+        # oficial por defecto.
+        from src import voice_clones as VC
+        if voice.startswith("clone:"):
+            refs = VC.references(voice[6:])
+            if refs:
+                payload["input_references"] = refs
+            else:
+                payload["voice"] = VC.DEFAULT_FISH_VOICE
+        else:
+            payload["voice"] = voice if re.fullmatch(r"[0-9a-f]{32}", voice or "") else VC.DEFAULT_FISH_VOICE
+    elif voice and (not voices or voice in voices):
         payload["voice"] = voice
     elif voices:
         payload["voice"] = voices[0]          # el modelo exige una voz de su lista

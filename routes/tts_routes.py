@@ -22,6 +22,56 @@ def setup_tts_routes(tts_service):
     """Setup TTS routes with the provided TTS service"""
     router = APIRouter(prefix="/api/tts", tags=["tts"])
 
+    # ── RUFFS: voces fijas y clonadas para Fish Audio (OpenRouter) ──────────
+    @router.get("/fish-voices")
+    async def fish_voices(request: Request, lang: str = "es"):
+        """Voces oficiales de Fish Audio (no clonan a nadie)."""
+        from src.auth_helpers import require_user
+        import asyncio as _aio
+        from src import voice_clones as VC
+        require_user(request)
+        return {"voices": await _aio.to_thread(VC.fish_voices, lang), "default": VC.DEFAULT_FISH_VOICE}
+
+    @router.get("/clones")
+    async def list_voice_clones(request: Request):
+        from src.auth_helpers import require_user
+        from src import voice_clones as VC
+        owner = require_user(request)
+        return {"clones": VC.list_clones(owner or None)}
+
+    @router.post("/clones")
+    async def create_voice_clone(request: Request):
+        """Clona una voz a partir de un audio de 10–30 s (multipart: file, name,
+        text opcional, consent=true). Solo tu voz o la de alguien que te dio permiso."""
+        from src.auth_helpers import require_user
+        import asyncio as _aio
+        from src import voice_clones as VC
+        owner = require_user(request)
+        form = await request.form()
+        up = form.get("file")
+        if up is None or not hasattr(up, "read"):
+            raise HTTPException(400, "Falta el audio")
+        data = await up.read()
+        try:
+            return await _aio.to_thread(
+                VC.create_clone, data, getattr(up, "filename", "") or "", str(form.get("name") or ""),
+                str(form.get("text") or ""), owner or None, str(form.get("consent") or "").lower() in ("1", "true", "on", "si", "sí"))
+        except VC.CloneError as e:
+            raise HTTPException(400, str(e))
+
+    @router.delete("/clones/{cid}")
+    async def delete_voice_clone(request: Request, cid: str):
+        from src.auth_helpers import require_user
+        from src import voice_clones as VC
+        owner = require_user(request)
+        if not VC.delete_clone(cid, owner or None):
+            raise HTTPException(404, "No existe esa voz")
+        try:
+            tts_service.clear_cache()
+        except Exception:
+            pass
+        return {"ok": True}
+
     @router.post("/spoken")
     async def spoken_text(request: Request):
         """RUFFS: texto para LEER en voz alta una respuesta (resumen hablado si

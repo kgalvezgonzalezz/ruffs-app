@@ -855,6 +855,9 @@ async function initTtsSettings() {
   function getModel() { return (isEndpoint() || isOpenRouter()) ? modelSelect.value : modelInput.value; }
   function getVoice() {
     if (isEndpoint()) return voiceSelect.value;
+    // Fish Audio: «Otra voz (ID)» guarda el id escrito; «Clonar…» no es una voz.
+    if (voiceSelect.style.display !== 'none' && voiceSelect.value === '__custom__') return (voiceInput.value || '').trim();
+    if (voiceSelect.style.display !== 'none' && voiceSelect.value === '__clone__') return voiceSelect.dataset.last || '';
     // For providers that use a dropdown (edge_tts, elevenlabs), read from voiceSelect
     if (voiceSelect.style.display !== 'none') return voiceSelect.value;
     return voiceInput.value;
@@ -890,9 +893,149 @@ async function initTtsSettings() {
     modelSelect.value = ids.indexOf(saved) !== -1 ? saved : (ids.indexOf(_orModels.def) !== -1 ? _orModels.def : (ids[0] || ''));
     fillOpenRouterVoices();
   }
+  // RUFFS: Fish Audio no publica sus voces en OpenRouter y, sin una fija,
+  // cada lectura puede salir con otra voz. Aquí se elige una: clonada por ti,
+  // oficial de Fish Audio (por acento) o el id de otra de su biblioteca.
+  var _fishData = null;
+  async function loadFishData(force) {
+    if (_fishData && !force) return _fishData;
+    var voices = [], clones = [], def = '';
+    try { var r1 = await fetch('/api/tts/fish-voices?lang=es', { credentials: 'same-origin' }); if (r1.ok) { var j1 = await r1.json(); voices = j1.voices || []; def = j1.default || ''; } } catch (_) {}
+    try { var r2 = await fetch('/api/tts/clones', { credentials: 'same-origin' }); if (r2.ok) clones = (await r2.json()).clones || []; } catch (_) {}
+    _fishData = { voices: voices, clones: clones, def: def };
+    return _fishData;
+  }
+  async function fillFishVoices(savedVoice, force) {
+    var d = await loadFishData(force);
+    voiceSelect.innerHTML = '';
+    var add = function(parent, value, label) { var o = document.createElement('option'); o.value = value; o.textContent = label; parent.appendChild(o); return o; };
+    if (d.clones.length) {
+      var gc = document.createElement('optgroup'); gc.label = 'Tus voces clonadas';
+      d.clones.forEach(function(c) { add(gc, 'clone:' + c.id, c.name + (c.seconds ? ' (' + Math.round(c.seconds) + ' s)' : '')); });
+      voiceSelect.appendChild(gc);
+    }
+    var order = ['México', 'Argentina', 'Colombia', 'EE. UU. (latino)', 'España', 'Neutro'];
+    var groups = {};
+    d.voices.forEach(function(v) { (groups[v.accent] = groups[v.accent] || []).push(v); });
+    Object.keys(groups).sort(function(a, b) { var ia = order.indexOf(a), ib = order.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); }).forEach(function(acc) {
+      var g = document.createElement('optgroup'); g.label = 'Fish Audio · ' + acc;
+      groups[acc].sort(function(a, b) { return a.name.localeCompare(b.name); }).forEach(function(v) {
+        add(g, v.id, v.name + (v.gender === 'female' ? ' (mujer)' : v.gender === 'male' ? ' (hombre)' : ''));
+      });
+      voiceSelect.appendChild(g);
+    });
+    var go = document.createElement('optgroup'); go.label = 'Más';
+    add(go, '__custom__', 'Otra voz de Fish Audio (pegar su ID)…');
+    add(go, '__clone__', '＋ Clonar una voz…');
+    voiceSelect.appendChild(go);
+    var values = [].slice.call(voiceSelect.options).map(function(o) { return o.value; });
+    voiceSelect.style.display = '';
+    if (savedVoice && values.indexOf(savedVoice) !== -1) {
+      voiceSelect.value = savedVoice; voiceInput.style.display = 'none';
+    } else if (/^[0-9a-f]{32}$/.test(savedVoice || '')) {
+      voiceSelect.value = '__custom__'; voiceInput.style.display = ''; voiceInput.value = savedVoice;
+      voiceInput.placeholder = 'ID de la voz (32 letras y números, de fish.audio)';
+    } else {
+      voiceSelect.value = values.indexOf(d.def) !== -1 ? d.def : (values[0] || ''); voiceInput.style.display = 'none';
+    }
+    voiceSelect.dataset.last = voiceSelect.value === '__custom__' ? voiceInput.value : voiceSelect.value;
+    syncCloneDelete();
+    // Lo guardado no era una voz de Fish (p. ej. venía de otro proveedor): guardar la elegida.
+    if (isOpenRouter() && getVoice() && getVoice() !== savedVoice) saveTTS();
+  }
+  function syncCloneDelete() {
+    var b = el('set-ttsCloneDelete');
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.id = 'set-ttsCloneDelete';
+      b.className = 'admin-btn-sm'; b.textContent = 'Borrar esta voz clonada';
+      b.style.cssText = 'margin-left:6px;padding:3px 8px;font-size:11px;';
+      voiceRow.appendChild(b);
+      b.addEventListener('click', async function() {
+        var v = voiceSelect.value;
+        if (!v.startsWith('clone:')) return;
+        if (window.styledConfirm && !(await window.styledConfirm('¿Borrar esta voz clonada? Se borra el audio de referencia guardado en tu PC.', { confirmText: 'Borrar', danger: true }))) return;
+        await fetch('/api/tts/clones/' + encodeURIComponent(v.slice(6)), { method: 'DELETE', credentials: 'same-origin' });
+        await fillFishVoices('', true);
+        saveAndClearCache();
+      });
+    }
+    b.style.display = (isOpenRouter() && (voiceSelect.value || '').startsWith('clone:')) ? '' : 'none';
+  }
+
+  // Formulario para clonar una voz: subir un audio o grabarse leyendo un texto.
+  function openCloneDialog() {
+    var prev = voiceSelect.dataset.last || '';
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;';
+    var READ = 'Hola, esta es mi voz. Estoy grabando este audio para que RUFFS pueda hablar como yo. '
+      + 'Hoy revisé el correo, anoté las tareas de la semana y preparé un resumen para la reunión del viernes.';
+    ov.innerHTML = '<div style="background:var(--panel,#1b1d2b);color:var(--fg);border:1px solid var(--border,#333);border-radius:10px;padding:16px;width:min(480px,92vw);display:flex;flex-direction:column;gap:8px;font-size:13px;">'
+      + '<div style="font-weight:600;font-size:15px;">Clonar una voz</div>'
+      + '<div style="opacity:.75;font-size:12px;">Sube un audio de 10 a 30 segundos de una sola persona hablando claro, sin música ni ruido, o grábate leyendo el texto de abajo. Gratis con Fish Audio (OpenRouter).</div>'
+      + '<label>Nombre <input id="cl-name" type="text" value="Mi voz" style="width:100%;padding:5px;"></label>'
+      + '<input id="cl-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.opus,.webm,.flac">'
+      + '<div style="display:flex;gap:6px;align-items:center;"><button type="button" id="cl-rec" class="admin-btn-sm">● Grabarme ahora</button><span id="cl-rec-st" style="font-size:12px;opacity:.75;"></span></div>'
+      + '<div id="cl-read" style="font-size:12px;padding:6px 8px;border-radius:6px;background:color-mix(in srgb, var(--fg) 6%, transparent);">Texto para leer: «' + READ + '»</div>'
+      + '<label>Lo que se dice en el audio (opcional: si lo dejas vacío, RUFFS lo transcribe)<textarea id="cl-text" rows="2" style="width:100%;padding:5px;"></textarea></label>'
+      + '<label style="display:flex;gap:6px;align-items:flex-start;"><input id="cl-ok" type="checkbox"> <span>Es mi voz, o la persona dueña de esta voz me dio permiso para clonarla.</span></label>'
+      + '<div id="cl-msg" style="font-size:12px;min-height:16px;"></div>'
+      + '<div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" id="cl-cancel" class="admin-btn-sm">Cancelar</button><button type="button" id="cl-go" class="admin-btn-sm" style="font-weight:600;">Crear voz</button></div></div>';
+    document.body.appendChild(ov);
+    var q = function(id) { return ov.querySelector('#' + id); };
+    var recorded = null, rec = null, stream = null, timer = null;
+    var close = function(restore) {
+      try { if (rec && rec.state !== 'inactive') rec.stop(); } catch (_) {}
+      try { if (stream) stream.getTracks().forEach(function(t) { t.stop(); }); } catch (_) {}
+      clearInterval(timer); ov.remove();
+      if (restore) { voiceSelect.value = prev || voiceSelect.options[0].value; syncCloneDelete(); }
+    };
+    q('cl-cancel').onclick = function() { close(true); };
+    q('cl-rec').onclick = async function() {
+      if (rec && rec.state === 'recording') { rec.stop(); return; }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        var chunks = []; rec = new MediaRecorder(stream);
+        rec.ondataavailable = function(e) { if (e.data && e.data.size) chunks.push(e.data); };
+        rec.onstop = function() {
+          clearInterval(timer);
+          stream.getTracks().forEach(function(t) { t.stop(); });
+          recorded = new File([new Blob(chunks, { type: rec.mimeType || 'audio/webm' })], 'grabacion.webm', { type: rec.mimeType || 'audio/webm' });
+          q('cl-rec').textContent = '● Grabar de nuevo';
+          q('cl-rec-st').textContent = 'Grabación lista (' + secs + ' s).';
+          if (!q('cl-text').value.trim()) q('cl-text').value = READ;
+        };
+        var secs = 0; rec.start();
+        q('cl-rec').textContent = '■ Terminar';
+        timer = setInterval(function() { secs++; q('cl-rec-st').textContent = 'Grabando… ' + secs + ' s (lee el texto de abajo)'; if (secs >= 40) rec.stop(); }, 1000);
+      } catch (e) { q('cl-msg').textContent = 'No pude usar el micrófono: ' + (e.message || e); }
+    };
+    q('cl-go').onclick = async function() {
+      var f = (q('cl-file').files && q('cl-file').files[0]) || recorded;
+      if (!f) { q('cl-msg').textContent = 'Sube un audio o grábate primero.'; return; }
+      if (!q('cl-ok').checked) { q('cl-msg').textContent = 'Confirma que es tu voz o que tienes permiso de la persona.'; return; }
+      var fd = new FormData();
+      fd.append('file', f, f.name || 'voz.webm'); fd.append('name', q('cl-name').value || 'Mi voz');
+      fd.append('text', q('cl-file').files && q('cl-file').files[0] ? q('cl-text').value : (q('cl-text').value || READ));
+      fd.append('consent', 'true');
+      q('cl-go').disabled = true; q('cl-msg').textContent = 'Preparando la voz… (si no escribiste el texto, RUFFS lo transcribe)';
+      try {
+        var r = await fetch('/api/tts/clones', { method: 'POST', credentials: 'same-origin', body: fd });
+        var j = await r.json().catch(function() { return {}; });
+        if (!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
+        close(false);
+        await fillFishVoices('clone:' + j.id, true);
+        voiceSelect.dataset.last = voiceSelect.value;
+        saveAndClearCache();
+        if (ttsMsg) { ttsMsg.textContent = 'Voz «' + j.name + '» creada. Pulsa «Vista previa» para oírla.'; ttsMsg.style.color = 'var(--fg)'; }
+      } catch (e) { q('cl-go').disabled = false; q('cl-msg').textContent = 'No se pudo: ' + (e.message || e); }
+    };
+  }
+
   function fillOpenRouterVoices() {
     var m = (_orModels && _orModels.list || []).find(function(x) { return x.id === modelSelect.value; });
     var savedVoice = (settings && settings.tts_provider === 'openrouter' && settings.tts_voice) || '';
+    if (m && /^fish-audio\//.test(m.id)) { fillFishVoices(savedVoice); return; }
+    var _del = el('set-ttsCloneDelete'); if (_del) _del.style.display = 'none';
     if (m && m.voices && m.voices.length) {
       voiceSelect.innerHTML = '';
       m.voices.forEach(function(v) { var o = document.createElement('option'); o.value = v; o.textContent = v; voiceSelect.appendChild(o); });
@@ -992,6 +1135,8 @@ async function initTtsSettings() {
 
   async function saveAndClearCache() {
     await saveTTS();
+    // También el audio guardado en esta página (si no, repetía frases con la voz anterior).
+    try { if (window.aiTTSManager) window.aiTTSManager.clearCache(); } catch (_) {}
     fetch('/api/tts/clear-cache', { method: 'POST', credentials: 'same-origin' }).catch(function(){});
   }
 
@@ -1111,6 +1256,12 @@ async function initTtsSettings() {
   });
   modelInput.addEventListener('change', saveTTS);
   voiceSelect.addEventListener('change', function() {
+    if (isOpenRouter() && voiceSelect.value === '__clone__') { openCloneDialog(); return; }
+    if (isOpenRouter() && voiceSelect.value === '__custom__') {
+      voiceInput.style.display = ''; voiceInput.value = ''; voiceInput.placeholder = 'ID de la voz (32 letras y números, de fish.audio)';
+      voiceInput.focus(); syncCloneDelete(); return;
+    }
+    if (isOpenRouter()) { voiceInput.style.display = 'none'; voiceSelect.dataset.last = voiceSelect.value; syncCloneDelete(); }
     if (provSel.value === 'browser' && window.aiTTSManager) window.aiTTSManager.browserVoice = voiceSelect.value || '';
     voiceInput.value = voiceSelect.value;
     saveAndClearCache();
