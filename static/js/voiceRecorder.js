@@ -454,6 +454,43 @@ let _mediaStream = null; // EDGE FIX: Store stream for browser STT
 let _browserTranscript = '';
 let _browserInterim = '';
 let _silenceTimer = null;
+// RUFFS: dictado con el reconocedor del navegador / del teléfono (app de
+// Android): texto en vivo en el cuadro y corte automático por los propios
+// resultados. En la app por http:// el micrófono es simulado y no se puede
+// medir el volumen: sin esto nunca se cortaba ni se veía nada hasta pulsar.
+let _dictBase = '';
+let _sttHeardAt = 0;
+let _sttStartAt = 0;
+let _sttWatch = null;
+
+function _browserSaid() {
+  return ((_browserTranscript || '') + ' ' + (_browserInterim || '')).replace(/\s+/g, ' ').trim();
+}
+
+function _onBrowserResult() {
+  _sttHeardAt = Date.now();
+  if (isRecording) _showPartial(_dictBase, _browserSaid());
+}
+
+function _stopSttWatch() {
+  if (_sttWatch) { clearInterval(_sttWatch); _sttWatch = null; }
+}
+
+function _startSttWatch() {
+  _stopSttWatch();
+  if (!_prefs.autoSend) return;
+  const maxWait = _followUp ? FOLLOW_UP_WAIT_MS : 8000;
+  _sttWatch = setInterval(() => {
+    if (!isRecording) { _stopSttWatch(); return; }
+    const now = Date.now();
+    const quiet = _sttHeardAt ? now - _sttHeardAt : 0;
+    if ((_sttHeardAt && quiet > voiceLocal.adaptiveSilence(_prefs.silenceMs, _browserSaid()) + 400) ||
+        (!_sttHeardAt && now - _sttStartAt > maxWait)) {
+      _stopSttWatch();
+      stopRecording();
+    }
+  }, 200);
+}
 
 function _clearSilenceTimer() {
   if (_silenceTimer) {
@@ -483,10 +520,12 @@ function _initBrowserSTTEarly() {
         const transcript = event.results[i][0].transcript;
         if (event.results[i].isFinal) {
           _browserTranscript += transcript + ' ';
+          _browserInterim = '';
         } else {
           _browserInterim = transcript;
         }
       }
+      _onBrowserResult();
     };
     
     _recognition.onerror = (e) => {
@@ -515,6 +554,7 @@ function formatTime(seconds) {
  */
 function _resetRecordingUI() {
   isRecording = false;
+  _stopSttWatch();
   if (_vad) { _vad.stop(); _vad = null; }
   if (recordingInterval) {
     clearInterval(recordingInterval);
@@ -542,6 +582,11 @@ function startBrowserSTT() {
   
   _browserTranscript = '';
   _browserInterim = '';
+  const _inp = document.getElementById('message');
+  _dictBase = _inp ? _inp.value.trim() : '';
+  _sttHeardAt = 0;
+  _sttStartAt = Date.now();
+  _startSttWatch();
   
   // Reutilizar la instancia existente, solo iniciar
   try {
@@ -556,7 +601,7 @@ function stopBrowserSTT() {
   _clearSilenceTimer();
   
   if (!_recognition) {
-    return Promise.resolve(_browserTranscript.trim() || _browserInterim.trim());
+    return Promise.resolve(_browserSaid());
   }
   
   return new Promise(resolve => {
@@ -568,7 +613,7 @@ function stopBrowserSTT() {
         // En Edge, esperar un poco más antes de retornar
         const delay = /Edg/.test(navigator.userAgent) ? 300 : 100;
         setTimeout(() => {
-          const result = _browserTranscript.trim() || _browserInterim.trim();
+          const result = _browserSaid();
           _recognition = null;
           resolve(result);
         }, delay);
@@ -580,7 +625,7 @@ function stopBrowserSTT() {
     const timeoutId = setTimeout(() => {
       if (!resolved) {
         resolved = true;
-        const result = _browserTranscript.trim() || _browserInterim.trim();
+        const result = _browserSaid();
         if (_recognition) {
           _recognition = null;
         }
@@ -594,7 +639,7 @@ function stopBrowserSTT() {
       if (!resolved) {
         resolved = true;
         clearTimeout(timeoutId);
-        const result = _browserTranscript.trim() || _browserInterim.trim();
+        const result = _browserSaid();
         _recognition = null;
         resolve(result);
       }
@@ -686,14 +731,20 @@ export function startRecording(onFileCreated, showToast, showError) {
         const provider = effectiveProvider();
 
         if (provider === 'browser') {
+          _stopSttWatch();
           const transcript = await stopBrowserSTT();
+          _showPartial(_dictBase, '');   // quitar el texto en vivo antes de insertar el definitivo
           if (transcript) {
             _afterTranscript(transcript, showToast);
+          } else if (_prefs.autoSend) {
+            // Dictado (palabra clave, conversación): sin voz no se adjunta un audio vacío.
+            if (!_followUp && showToast) showToast('No se oyó nada');
           } else {
             if (showToast) showToast('No speech detected');
             const audioFile = new File([audioBlob], `voice-message-${Date.now()}.webm`, { type: 'audio/webm' });
             if (onFileCreated) onFileCreated(audioFile);
           }
+          _followUp = false;
         } else if (provider === 'local' || provider.startsWith('endpoint:')) {
           // Show "Transcribing..." feedback
           if (showToast) showToast('Transcribing...', 5000);
@@ -732,7 +783,7 @@ export function startRecording(onFileCreated, showToast, showError) {
       }
 
       if (showToast) {
-        showToast('Recording...');
+        showToast(_prefs.autoSend ? 'Te escucho… (al terminar de hablar se envía solo)' : 'Te escucho…');
       }
     })
     .catch(error => {

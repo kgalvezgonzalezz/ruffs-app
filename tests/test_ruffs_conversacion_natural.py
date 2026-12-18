@@ -144,3 +144,15 @@ console.log(JSON.stringify([
              'Ya tengo los datos; ahora armo el documento con el mismo formato.')]));""")
     assert json.loads(out) == [True, False]
 
+
+def test_phone_dictation_shows_live_text_and_stops_by_itself():
+    # App de Android por http://: el micrófono es simulado (no se puede medir el
+    # volumen). Texto en vivo y corte por los propios resultados del reconocedor.
+    assert "function _onBrowserResult()" in VR and "_showPartial(_dictBase, _browserSaid())" in VR
+    assert "function _startSttWatch()" in VR and "voiceLocal.adaptiveSilence(_prefs.silenceMs, _browserSaid())" in VR
+    assert "_showPartial(_dictBase, '');" in VR          # el parcial se quita antes de insertar el final
+    # Al final se junta lo confirmado y lo parcial (no se pierden las últimas palabras).
+    assert "_browserTranscript.trim() || _browserInterim.trim()" not in VR
+    # Sin voz en un dictado automático no se adjunta un audio vacío.
+    assert "Dictado (palabra clave, conversación): sin voz no se adjunta" in VR
+
