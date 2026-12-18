@@ -238,8 +238,8 @@ class AITTSManager {
     }
 
     /** Versión para escuchar (resumen si hace falta), guardada por mensaje. */
-    async spokenFor(text) {
-        const mode = this.autoPlayMode || 'smart';
+    async spokenFor(text, modeOverride) {
+        const mode = modeOverride || this.autoPlayMode || 'smart';
         const key = mode + ':' + this.getCacheKey(String(text || ''));
         this._spokenCache = this._spokenCache || new Map();
         if (this._spokenCache.has(key)) return this._spokenCache.get(key);
@@ -663,10 +663,11 @@ class AITTSManager {
             if (st.ended) return;
             const { text, cut } = spokenPart(st.text);
             if (/```|^\s*\|.*\|\s*$/m.test(text)) { st.nonProse = true; return; }
-            // Modo agente: lo que escribe entre pasos son notas (en pantalla salen
-            // plegadas como razonamiento). Solo se lee en vivo cuando ya es
-            // claramente la respuesta (más de 300 letras); si no, al terminar.
-            if (opts.agent && mgr.extractPlainText(text).length <= 300) return;
+            // Modo agente: no se lee en vivo. Lo que escribe entre pasos son notas
+            // y hasta un «¡Listo!» puede ir seguido de más herramientas (visto en
+            // uso real: leyó un cierre y después la respuesta final de nuevo).
+            // Se lee una sola vez, cuando la tarea terminó.
+            if (opts.agent) return;
             const sents = sentences(mgr.extractPlainText(text));
             // La última puede estar a medias (salvo que ya llegó la línea ---).
             const complete = cut ? sents : sents.slice(0, Math.max(0, sents.length - 1));
@@ -705,7 +706,14 @@ class AITTSManager {
                 st.ended = true;
                 const { text } = spokenPart(finalText != null ? finalText : st.text);
                 let rest = '';
-                if (st.nonProse || /```|^\s*\|.*\|\s*$/m.test(text)) {
+                const plainAll0 = mgr.extractPlainText(text);
+                const listy = /^\s*(?:[-*•]|\d+[.)])\s+/m.test(text) || /^\s*#{1,6}\s/m.test(text) || /https?:\/\/|\.(?:docx?|xlsx?|pdf|pptx?|txt|csv)\b/i.test(text);
+                if (st.spoken === 0 && (plainAll0.length > 450 || listy)) {
+                    // Larga o con listas/títulos/archivos: un resumen hablado (2–4
+                    // frases); el detalle queda en pantalla. Visto en uso real: leía
+                    // ~30 frases, los números de la lista sueltos y nombres de archivo.
+                    rest = await mgr.spokenFor(text, 'summary');
+                } else if (st.nonProse || /```|^\s*\|.*\|\s*$/m.test(text)) {
                     // Hay tabla o código: lo que no se alcanzó a decir, resumido para oír.
                     const plainAll = sentences(mgr.extractPlainText(text.replace(/```[\s\S]*?(?:```|$)/g, ' ')));
                     const remaining = plainAll.slice(st.spoken).join(' ');

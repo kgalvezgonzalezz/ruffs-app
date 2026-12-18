@@ -12,7 +12,22 @@
 
 const MAX_SPOKEN = 3;
 const ACK_DELAY_MS = 1200;        // tras la primera herramienta: si ya terminó todo, no se dice nada
-const MIN_GAP_MS = 8000;          // entre una frase y la siguiente
+// Espacio mínimo antes de cada avance (tras la confirmación, tras el 1.º…):
+// así los avances se reparten en tareas largas y no se gastan en el primer minuto.
+const GAPS_MS = [20000, 40000, 60000];
+// Una frase que se parece demasiado a otra ya dicha no se dice (ni cuenta).
+const SIMILAR = 0.5;
+function _words(t) {
+  return new Set(String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9ñ\s]/g, ' ').split(/\s+/).filter(w => w.length > 3));
+}
+export function tooSimilar(a, b) {
+  const A = _words(a), B = _words(b);
+  if (!A.size || !B.size) return false;
+  let inter = 0;
+  A.forEach(w => { if (B.has(w)) inter++; });
+  return inter / Math.min(A.size, B.size) >= SIMILAR;
+}
 const LONG_TOOL_MS = 20000;       // una sola herramienta larga (p. ej. transcribir) → un avance
 const TICK_MS = 1000;
 // Primera frase («Entendido, Kevin, reviso tu correo…»): se prepara apenas
@@ -82,6 +97,13 @@ export function startVoiceProgress(request) {
       const line = await fetchLine(kind);
       // Si mientras tanto llegó la respuesta final, la frase ya no viene al caso.
       if (!line || st.finished) { if (!line) st.spoken--; return; }
+      // Nunca repetir (ni casi repetir) lo que ya dijo.
+      // (se vuelve a intentar en ~10 s, no tras toda la espera).
+      if (st.said.some(x => tooSimilar(x, line))) {
+        st.spoken--;
+        st.lastAt = Date.now() - Math.max(0, GAPS_MS[Math.min(Math.max(st.spoken - 1, 0), GAPS_MS.length - 1)] - 10000);
+        return;
+      }
       st.said.push(line);
       st.lastAt = Date.now();
       m.enqueueSpeech(line, null, null);
@@ -96,7 +118,7 @@ export function startVoiceProgress(request) {
     if (st.spoken === 0) { tryAck(); return; }
     if (st.finished || st.spoken >= MAX_SPOKEN) return;
     const now = Date.now();
-    if (now - st.lastAt < MIN_GAP_MS) return;
+    if (now - st.lastAt < GAPS_MS[Math.min(st.spoken - 1, GAPS_MS.length - 1)]) return;
     const running = st.steps.some(s => !s.done);
     const runningLong = running && st.steps.filter(s => !s.done).some(s => now - s.at > LONG_TOOL_MS);
     if (st.doneSinceLast >= 2 || (runningLong && now - st.lastAt > LONG_TOOL_MS)) say('avance');

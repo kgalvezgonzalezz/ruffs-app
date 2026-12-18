@@ -43,7 +43,7 @@ def test_voice_turn_prompt_is_added_to_the_system_message():
 
 def test_live_reading_wiring():
     assert "startLive(opts = {})" in TTS
-    assert "_live.update(roundText)" in CHAT and "_live.toolStarted()" in CHAT and "_live.newRound()" in CHAT
+    assert "_live.update(_liveRound)" in CHAT and "_live.toolStarted()" in CHAT and "_live.newRound()" in CHAT
     fin = CHAT[CHAT.index("let _liveHandled = false;"):][:500]
     assert "_live.finish(" in fin
     # Lo de bajo «---» no se lee.
@@ -78,7 +78,7 @@ def test_live_reading_never_reads_reasoning_or_agent_notes():
     live = TTS[TTS.index("startLive(opts = {})"):]
     assert "<\\/think(?:ing)?>" in live                      # razonamiento sin etiqueta de apertura
     assert "thinking process" in live                           # encabezados de razonamiento
-    assert "extractPlainText(text).length <= 300) return;" in live   # notas del agente
+    assert "if (opts.agent) return;" in live                     # en modo agente no se lee en vivo
     assert "const foreign = (sent)" in live                     # frases en otro idioma
     assert "startLive({ agent: true, request: msg })" in CHAT
 
@@ -111,3 +111,36 @@ const n=t=>t.toLowerCase().normalize('NFC').replace(/[¡!¿?.,;:«»"']/g,' ').r
 console.log(JSON.stringify({json.dumps(cases, ensure_ascii=False)}.map(t=>bye.test(n(t))?'bye':(wt.test(n(t))?'wait':'model'))));""")
     assert json.loads(out) == ["bye", "bye", "bye", "bye", "bye", "wait", "wait", "model", "model", "model"]
     assert "_conversationControl(text)" in VR and "_listenAgain({ waitMs: 25000 })" in VR
+
+
+def test_voice_never_receives_reasoning_and_think_tag_closes_each_round():
+    # La voz recibe solo los deltas que NO son razonamiento (json.thinking),
+    # sin depender de etiquetas <think> ni del idioma.
+    assert "if (_live && !_isBg && !json.thinking) { _liveRound += json.delta; _live.update(_liveRound); }" in CHAT
+    assert "_live.update(roundText)" not in CHAT
+    # Una ronda que terminó pensando dejaba <think> abierto para la siguiente.
+    step = CHAT[CHAT.index("roundHolder = newWrap;"):][:600]
+    assert "if (_thinkOpen) { accumulated += '</think>'; _thinkOpen = false; }" in step
+    assert "_liveRound = '';" in step
+
+
+def test_final_is_spoken_once_and_short_when_long():
+    live = TTS[TTS.index("async finish(finalText, onDone)"):][:1600]
+    # Larga (>450 letras) o con listas/títulos/archivos → resumen hablado.
+    assert "plainAll0.length > 450 || listy" in live and "spokenFor(text, 'summary')" in live
+    assert "async spokenFor(text, modeOverride)" in TTS
+
+
+@pytest.mark.skipif(not NODE, reason="sin node")
+def test_progress_never_repeats_and_is_spaced():
+    assert "const GAPS_MS = [20000, 40000, 60000];" in VP
+    assert "st.said.some(x => tooSimilar(x, line))" in VP
+    fn = VP[VP.index("const SIMILAR"):VP.index("export function startVoiceProgress")]
+    out = _node(fn.replace("export function", "function") + """
+console.log(JSON.stringify([
+  tooSimilar('Ya analicé tu documento. Ahora reviso las especificaciones de la Galaxy Tab S9 FE.',
+             'Ya analicé tu documento y ahora confirmo las especificaciones de la Galaxy Tab S9 FE.'),
+  tooSimilar('Entendido, Kevin. Analizo tu Word y preparo la versión de la tablet.',
+             'Ya tengo los datos; ahora armo el documento con el mismo formato.')]));""")
+    assert json.loads(out) == [True, False]
+

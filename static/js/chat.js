@@ -451,6 +451,7 @@ import { startVoiceProgress } from './voiceProgress.js';
     // …y la respuesta se lee frase a frase mientras llega (estilo hablado).
     const _convoTurn = _fromVoice && !!(window.ruffsVoice && window.ruffsVoice.conversationOn && window.ruffsVoice.conversationOn());
     let _live = null;
+    let _liveRound = '';   // solo el texto de la ronda que NO es razonamiento (lo único que se lee)
     // Allow empty text when a regen carries over the original message's
     // attachment ids — a photo-only message still has something to send.
     if (!msg.trim() && !fileHandlerModule.getPendingCount() && !(_pendingRegenAttachments && _pendingRegenAttachments.length)) { _releaseSendFlag(); return; }
@@ -1564,7 +1565,8 @@ import { startVoiceProgress } from './voiceProgress.js';
                 const wasEmpty = !accumulated;
                 accumulated += _delta;
                 roundText += _delta;
-                if (_live && !_isBg) _live.update(roundText);
+                // La voz nunca recibe el razonamiento (json.thinking), con o sin etiquetas.
+                if (_live && !_isBg && !json.thinking) { _liveRound += json.delta; _live.update(_liveRound); }
                 currentAccumulated = accumulated; // Update global tracker
                 // First token arrived — switch stop button from processing to streaming
                 if (wasEmpty && submitBtn && !_isBg) {
@@ -2085,6 +2087,7 @@ import { startVoiceProgress } from './voiceProgress.js';
                 if (_isBg) continue;
                 // Lo que alcanzó a decir antes de la herramienta era un aviso («voy a…»).
                 if (_live && _live.toolStarted() && _voiceProgress) _voiceProgress.noteSpoken();
+                _liveRound = '';
                 if (_voiceProgress) _voiceProgress.onToolStart(json.tool, json.command);
                 _cancelThinkingTimer();
                 _removeThinkingSpinner();
@@ -2429,7 +2432,12 @@ import { startVoiceProgress } from './voiceProgress.js';
                 newWrap.appendChild(newBody);
                 box.appendChild(newWrap);
                 roundHolder = newWrap;
+                // Una ronda que terminó pensando (fue directo a una herramienta) dejaba
+                // la etiqueta abierta: el razonamiento de la ronda siguiente llegaba sin
+                // <think> y se mostraba (y se leía) como respuesta.
+                if (_thinkOpen) { accumulated += '</think>'; _thinkOpen = false; }
                 roundText = '';
+                _liveRound = '';
                 if (_live) _live.newRound();
                 // Destroy any previous spinner before creating new one
                 if (spinner && spinner.element) spinner.destroy();
@@ -2468,7 +2476,9 @@ import { startVoiceProgress } from './voiceProgress.js';
                 chatBox.appendChild(banner);
                 // Reset round bubble state so the teacher's first text starts a new bubble
                 roundHolder = null;
+                if (_thinkOpen) { accumulated += '</think>'; _thinkOpen = false; }
                 roundText = '';
+                _liveRound = '';
                 roundFinalized = false;
                 currentToolBubble = null;
                 uiModule.scrollHistory();
@@ -2718,7 +2728,7 @@ import { startVoiceProgress } from './voiceProgress.js';
         let _liveHandled = false;
         if (_live) {
           _liveHandled = true;
-          if (accumulated) _live.finish((typeof roundText === 'string' && roundText.trim()) ? roundText : accumulated, _afterSpeak);
+          if (accumulated) _live.finish(_liveRound.trim() ? _liveRound : ((typeof roundText === 'string' && roundText.trim()) ? roundText : accumulated), _afterSpeak);
           else if (_afterSpeak) _afterSpeak();
         }
         if (_liveHandled) {
