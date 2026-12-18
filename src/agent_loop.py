@@ -691,6 +691,28 @@ def _recent_context_for_retrieval(messages: List[Dict], max_user: int = 3, max_c
             break
     return "\n".join(collected)[:max_chars]
 
+_STICKY_TOOLS: "OrderedDict[str, set]" = None  # id del chat → herramientas ofrecidas
+STICKY_TOOLS_MAX = 45          # si la unión crece más, se vuelve a la selección del mensaje
+STICKY_SESSIONS_MAX = 200
+
+
+def sticky_tools(session_id: str, selected: set) -> set:
+    """Herramientas ofrecidas en este chat ∪ las de este mensaje."""
+    global _STICKY_TOOLS
+    from collections import OrderedDict
+    if _STICKY_TOOLS is None:
+        _STICKY_TOOLS = OrderedDict()
+    prev = _STICKY_TOOLS.get(session_id) or set()
+    union = set(prev) | set(selected)
+    if len(union) > STICKY_TOOLS_MAX:
+        union = set(selected)          # demasiadas: empezar de nuevo con lo de ahora
+    _STICKY_TOOLS[session_id] = union
+    _STICKY_TOOLS.move_to_end(session_id)
+    while len(_STICKY_TOOLS) > STICKY_SESSIONS_MAX:
+        _STICKY_TOOLS.popitem(last=False)
+    return set(union)
+
+
 def _build_system_prompt(
     messages: List[Dict],
     model: str,
@@ -748,9 +770,16 @@ def _build_system_prompt(
 
     # Current date/time for every agent request. This is user-local when the
     # browser provided timezone headers, with a server-local fallback.
+    # RUFFS: va justo antes del último mensaje de la persona, NO al comienzo del
+    # prompt: cambia cada minuto y al comienzo impedía que el proveedor sirviera
+    # desde su caché el prompt y todo el historial (mucho más caro).
+    _time_message = None
     try:
         from src.user_time import current_datetime_prompt
-        agent_prompt = current_datetime_prompt() + agent_prompt
+        from src.prompt_security import tail_context_message
+        _time_message = {k: v for k, v in tail_context_message("current date and time",
+                                                               current_datetime_prompt()).items() if k != "_tail"}
+        _time_message["_protected"] = True
     except Exception:
         pass
 
@@ -1081,6 +1110,12 @@ def _build_system_prompt(
         if merged[i].get("role") == "user":
             last_user_idx = i
             break
+    if _time_message:
+        if any(m.get("role") == "user" for m in merged):
+            merged.insert(last_user_idx, _time_message)
+            last_user_idx += 1
+        else:
+            merged.append(_time_message)      # sin mensaje de la persona: al final
     if _doc_message:
         merged.insert(last_user_idx, _doc_message)
         last_user_idx += 1  # the document message is now at last_user_idx
@@ -1668,6 +1703,13 @@ async def stream_agent_loop(
     # or what keywords were in the latest user message.
     if _relevant_tools is not None and active_document is not None:
         _relevant_tools.update({"edit_document", "update_document", "suggest_document"})
+
+    # RUFFS: herramientas estables durante el chat. La lista de herramientas va
+    # al COMIENZO del pedido (y como `tools` nativas): si cambia entre un mensaje
+    # y otro, el proveedor no puede reutilizar nada de su caché. Se mantiene lo ya
+    # ofrecido en este chat y solo se suma lo nuevo (con tope).
+    if _relevant_tools is not None and session_id and not relevant_tools:
+        _relevant_tools = sticky_tools(session_id, _relevant_tools)
 
     prep_timings["tool_selection"] = time.time() - _t1
 

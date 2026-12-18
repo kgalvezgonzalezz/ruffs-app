@@ -16,7 +16,7 @@ import voiceLocal from './voiceLocal.js';
 // Dentro de la ventana de RUFFS (WebView2 / WKWebView) el reconocimiento del
 // navegador falla siempre con «network»: ahí «browser» usa la voz local
 // (Vosk, sin internet). En Chrome/Edge normales sigue siendo el del navegador.
-const _prefs = { autoSend: true, silenceMs: 1500, lang: '', wake: false, keyword: 'RUFFS', conversation: true };
+const _prefs = { autoSend: true, silenceMs: 1500, lang: '', wake: false, keyword: 'RUFFS', conversation: true, bargeIn: true };
 let _cb = {};            // showToast / showError / onFileCreated de la última grabación
 let _local = null;       // dictado local en curso
 let _wake = null;        // escucha de la palabra clave en curso
@@ -64,7 +64,7 @@ function _watchRuffsSpeech() {
   _speechWatch = setInterval(() => {
     if (!_prefs.wake) { clearInterval(_speechWatch); _speechWatch = null; _pausedForSpeech = false; return; }
     const speaking = _ruffsIsSpeaking();
-    if (speaking && _wake && _wake.native && _prefs.conversation) {
+    if (speaking && _wake && (_wake.native || _pcBargeIn()) && _prefs.conversation) {
       // App de Android: el micrófono sigue abierto para interrumpir con «Ruffs».
     } else if (speaking && _wake && !_wake.woken && _wake.mode !== 'dictate') {
       _pausedForSpeech = true;
@@ -95,9 +95,76 @@ function _beep() {
 function _toast(msg, ms) { if (_cb.showToast) _cb.showToast(msg, ms); else if (window.uiModule?.showToast) window.uiModule.showToast(msg, ms); }
 function _error(msg) { if (_cb.showError) _cb.showError(msg); else if (window.uiModule?.showError) window.uiModule.showError(msg); }
 
+// ── RUFFS: interrumpir a RUFFS (modo conversación) ─────────────────────────
+// En el PC la palabra clave se sigue escuchando mientras RUFFS habla: el
+// micrófono se abre SIN cancelación de eco (con ella Windows bajaba un 80 % el
+// volumen de todo). Se ignora cuando es RUFFS diciendo su propio nombre.
+function _pcBargeIn() {
+  return !_inAndroidApp() && !!_prefs.conversation && !!_prefs.bargeIn && effectiveProvider() === 'vosk';
+}
+
+// Se interrumpió una respuesta hablada: el próximo mensaje se lo avisa al
+// modelo (puede que no hayas oído el final; que no diga «como te dije»).
+let _interruptedAt = 0;
+function _markInterrupted() { _interruptedAt = Date.now(); }
+export function takeInterrupted() {
+  const t = _interruptedAt;
+  _interruptedAt = 0;
+  return !!t && Date.now() - t < 120000;
+}
+
+// Si le hablas mientras sigue trabajando, la tarea NO se corta (cortarla puede
+// dejar herramientas a medias sin registrar): tu pedido queda en cola y se
+// envía apenas termine. «Para», «detente», «cancela» sí la detienen.
+const _STOP_RE = /^(?:ruffs\s+)?(?:para|par[aá]le|detente|det[eé]n(?:lo|te)?|cancela(?:lo)?|basta|stop|alto|ya\s+para)(?:\s+(?:ya|porfa|por\s+favor|todo|eso|ruffs))*$/;
+let _queued = false;
+
+function _speak(line, after) {
+  const mgr = window.aiTTSManager;
+  if (mgr && mgr.available && mgr._provider !== 'disabled') mgr.enqueueSpeech(line, null, null, after);
+  else if (after) after();
+}
+
+function _clearInput() {
+  const input = document.getElementById('message');
+  if (input) { input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); }
+}
+
+window.addEventListener('ruffs:turn-idle', () => {
+  if (!_queued) return;
+  setTimeout(() => {
+    const btn = document.querySelector('.send-btn');
+    if (!_queued || (btn && btn.dataset.mode === 'streaming')) return;
+    _queued = false;
+    const input = document.getElementById('message');
+    if (!input || !input.value.trim()) return;
+    _voiceTurnAt = Date.now();
+    if (typeof window._ruffsSubmitChat === 'function') window._ruffsSubmitChat();
+  }, 700);
+});
+
 function _autoSend() {
   const btn = document.querySelector('.send-btn');
-  if (btn && btn.dataset.mode === 'streaming') {
+  const busy = btn && btn.dataset.mode === 'streaming';
+  const input = document.getElementById('message');
+  const said = String(input ? input.value : '').toLowerCase().replace(/[¡!¿?.,;:«»"']/g, ' ').replace(/\s+/g, ' ').trim();
+  if (conversationOn() && said && _STOP_RE.test(said)) {
+    _clearInput();
+    _voiceTurnAt = 0;
+    if (busy) {
+      btn.click();                         // el botón ■: detiene la tarea
+      _speak('Listo, la detuve.', () => _resumeWakeSoon(1200));
+    } else {
+      _resumeWakeSoon(800);                // ya estaba callado: nada que enviar
+    }
+    return;
+  }
+  if (busy) {
+    if (conversationOn()) {
+      _queued = true;
+      _speak('Anotado, apenas termine lo veo.', () => _resumeWakeSoon(1200));
+      return;
+    }
     // Pulsar enviar ahora DETENDRÍA la respuesta en curso: se deja escrito.
     _toast('Texto listo en el cuadro: envíalo cuando RUFFS termine de responder');
     return;
@@ -162,7 +229,10 @@ export function conversationOn() {
 
 /** chat.js cuando RUFFS terminó de decir la respuesta a un turno por voz. */
 export function afterSpokenReply() {
-  if (!conversationOn()) return;
+  if (!conversationOn() || _queued) return;   // con un pedido en cola, va ese primero
+  // Ya hay otra tarea en marcha (el pedido en cola): se escucha cuando termine esa.
+  const _btn = document.querySelector('.send-btn');
+  if (_btn && _btn.dataset.mode === 'streaming') return;
   _listenAgain({});
 }
 
@@ -186,7 +256,7 @@ function _stopRuffsSpeaking() {
 
 // Esc mientras RUFFS habla: que se calle.
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && _ruffsIsSpeaking()) _stopRuffsSpeaking();
+  if (e.key === 'Escape' && _ruffsIsSpeaking()) { _markInterrupted(); _stopRuffsSpeaking(); }
 });
 
 // ¿Lo que RUFFS está diciendo ahora contiene su propio nombre? (en la app de
@@ -318,7 +388,7 @@ async function _startWake() {
   _watchRuffsSpeech();
   const kw = (_prefs.keyword || 'RUFFS').trim() || 'RUFFS';
   const _nativeBarge = _inAndroidApp() && _prefs.conversation && window.__ruffs && window.__ruffs.nativeWake && window.__ruffs.nativeWake.available;
-  if (_ruffsIsSpeaking() && !_nativeBarge) { _pausedForSpeech = true; return; }   // vuelve al terminar de hablar
+  if (_ruffsIsSpeaking() && !_nativeBarge && !_pcBargeIn()) { _pausedForSpeech = true; return; }   // vuelve al terminar de hablar
   // RUFFS: en la app de Android la palabra clave la escucha el propio teléfono
   // (Vosk, continuo y sin internet). Antes se usaba el reconocedor de Google
   // en bucle: escucha una sola frase, había que relanzarlo cada pocos segundos
@@ -336,7 +406,8 @@ async function _startWake() {
         ctl.woken = true;
         if (_ruffsIsSpeaking()) {
           // Se oyó a sí mismo diciendo su nombre: seguir esperando.
-          if (!_prefs.conversation || _speakingOwnName()) { _resumeWakeSoon(400); return; }
+          if (!_prefs.conversation || !_prefs.bargeIn || _speakingOwnName()) { _resumeWakeSoon(400); return; }
+          _markInterrupted();
           _stopRuffsSpeaking();      // «Ruffs» mientras habla: se calla y te escucha
         }
         _beep();
@@ -393,8 +464,11 @@ async function _startWake() {
   const ctl = voiceLocal.listen({
     mode: 'wake', keyword: kw, lang: _prefs.lang,
     silenceMs: _prefs.silenceMs, maxWaitMs: 6000,
-    shouldIgnoreWake: _ruffsIsSpeaking,
+    // RUFFS: mientras habla, solo cuenta la palabra clave si se puede
+    // interrumpir y no es él mismo diciendo su nombre.
+    shouldIgnoreWake: () => _ruffsIsSpeaking() && (!_pcBargeIn() || _speakingOwnName()),
     onWake: () => {
+      if (_ruffsIsSpeaking()) { _markInterrupted(); _stopRuffsSpeaking(); }
       ctl.woken = true;
       isRecording = true;
       const input = document.getElementById('message');
@@ -692,7 +766,7 @@ function insertTranscription(text, showToast) {
 export function startRecording(onFileCreated, showToast, showError) {
   _cb = { onFileCreated, showToast, showError };
   // RUFFS: si estaba hablando, se calla para escucharte (y no se oye a sí mismo).
-  if (_ruffsIsSpeaking()) _stopRuffsSpeaking();
+  if (_ruffsIsSpeaking()) { _markInterrupted(); _stopRuffsSpeaking(); }
   if (effectiveProvider() === 'vosk') {
     _startLocalDictation();
     return;
@@ -857,6 +931,7 @@ const voiceRecorderModule = {
   effectiveProvider,
   restartWake,
   takeVoiceTurn,
+  takeInterrupted,
   conversationOn,
   afterSpokenReply,
   get _sttProvider() { return _sttProvider; },

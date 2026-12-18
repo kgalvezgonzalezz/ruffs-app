@@ -813,7 +813,11 @@ import { startVoiceProgress } from './voiceProgress.js';
       const fd = new FormData();
       fd.append('message', _finalMsgWithInject);
       fd.append('session', streamSessionId);
-      if (_convoTurn) fd.append('voice_turn', 'true');
+      if (_convoTurn) {
+        fd.append('voice_turn', 'true');
+        // Interrumpiste la respuesta hablada anterior: que el modelo lo sepa.
+        try { if (window.ruffsVoice.takeInterrupted && window.ruffsVoice.takeInterrupted()) fd.append('voice_interrupted', 'true'); } catch (_) {}
+      }
       if (ids.length) fd.append('attachments', JSON.stringify(ids));
       // Auto-save & send active doc ID so the backend sees latest content
       if (documentModule && documentModule.isPanelOpen() && documentModule.getCurrentDocId()) {
@@ -2993,6 +2997,9 @@ import { startVoiceProgress } from './voiceProgress.js';
       }
     } finally {
       if (_voiceProgress) _voiceProgress.finish();
+      // RUFFS: terminó el turno (bien, con error o detenido): un pedido por voz
+      // que quedó en cola se envía ahora.
+      setTimeout(() => { try { window.dispatchEvent(new CustomEvent('ruffs:turn-idle')); } catch (_) {} }, 0);
       clearResponseTimeout();
       clearProcessingProbe();
       // Streaming done — let screen readers announce the settled response.

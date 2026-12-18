@@ -515,6 +515,30 @@ def _normalize_model_id_from_cache(sess) -> Optional[str]:
     return None
 
 
+def order_for_cache(preface: list, history: list) -> list:
+    """RUFFS: lo fijo arriba (instrucciones, memorias fijas) + el historial, y
+    lo que cambia en cada mensaje (hora, memorias recuperadas, RAG, adjuntos,
+    búsquedas: marcado con «_tail») justo antes del último mensaje de la persona.
+
+    Los proveedores cobran mucho menos lo que ya vieron al comienzo del pedido
+    (caché de prompts), pero solo hasta la primera diferencia: con la hora o las
+    memorias arriba, el historial entero se cobraba completo en cada mensaje. El
+    modelo recibe exactamente la misma información."""
+    stable = [m for m in preface if not (isinstance(m, dict) and m.get("_tail"))]
+    tail = [{k: v for k, v in m.items() if k != "_tail"} for m in preface if isinstance(m, dict) and m.get("_tail")]
+    messages = stable + list(history)
+    if not tail:
+        return messages
+    last_user = None
+    for i in range(len(messages) - 1, -1, -1):
+        if isinstance(messages[i], dict) and messages[i].get("role") == "user":
+            last_user = i
+            break
+    if last_user is None or last_user < len(stable):
+        return stable + tail + list(history)
+    return messages[:last_user] + tail + messages[last_user:]
+
+
 async def build_chat_context(
     sess,
     request,
@@ -614,17 +638,17 @@ async def build_chat_context(
             from src.attachment_context import manifest_message
             _att_msg = manifest_message(sess, chat_handler.upload_handler, getattr(sess, "owner", None) or user)
             if _att_msg:
-                preface.append(_att_msg)
+                preface.append(dict(_att_msg, _tail=True))
         except Exception as _e:
             logger.debug("attachment manifest skipped: %s", _e)
 
     # Inject pre-fetched search context (compare mode)
     if search_context:
-        preface.append(untrusted_context_message("prefetched search context", search_context))
+        preface.append(dict(untrusted_context_message("prefetched search context", search_context), _tail=True))
 
     # YouTube transcripts
     for transcript in preprocessed.youtube_transcripts:
-        preface.append(untrusted_context_message("youtube transcript", transcript))
+        preface.append(dict(untrusted_context_message("youtube transcript", transcript), _tail=True))
 
     # Normalize model ID. Prefer cached endpoint models so group chat does not
     # re-hit slow local /models endpoints on every participant turn.
@@ -633,7 +657,7 @@ async def build_chat_context(
         sess.model = norm
 
     # Build messages
-    messages = preface + sess.get_context_messages()
+    messages = order_for_cache(preface, sess.get_context_messages())
 
     # Auto-compact
     messages, context_length, was_compacted = await maybe_compact(

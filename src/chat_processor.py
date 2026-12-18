@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from src.chat_helpers import extract_urls
 from src.youtube_handler import is_youtube_url
 from src.search import comprehensive_web_search, fetch_webpage_content
-from src.prompt_security import UNTRUSTED_CONTEXT_POLICY, untrusted_context_message
+from src.prompt_security import UNTRUSTED_CONTEXT_POLICY, untrusted_context_message, tail_context_message
 
 logger = logging.getLogger(__name__)
 
@@ -188,10 +188,10 @@ class ChatProcessor:
         if not agent_mode:
             try:
                 from src.user_time import current_datetime_prompt
-                preface.append({
-                    "role": "system",
-                    "content": current_datetime_prompt(),
-                })
+                # RUFFS: la hora cambia en cada mensaje → va al final (junto a tu
+                # mensaje) para que el comienzo del pedido no cambie y el
+                # proveedor lo cobre desde su caché.
+                preface.append(tail_context_message("current date and time", current_datetime_prompt()))
             except Exception:
                 logger.debug("Failed to add current date/time context", exc_info=True)
         preface.append({
@@ -249,13 +249,13 @@ class ChatProcessor:
                 relevant = self._hybrid_retrieve(message, extended, k=3)
                 if relevant:
                     ext_text = "\n".join([f"- {m['text']}" for m in relevant])
-                    preface.append(untrusted_context_message(
+                    preface.append(dict(untrusted_context_message(
                         "saved memory: retrieved context",
                         (
                             "Memory context. Do not reference unless the user asks "
                             f"about these topics.\n{ext_text}"
                         ),
-                    ))
+                    ), _tail=True))   # depende de tu pregunta → al final
                     for m in relevant:
                         self._last_used_memories.append({"text": m["text"], "category": m.get("category", "fact"), "type": "recalled"})
                         if m.get("id"):
@@ -294,7 +294,7 @@ class ChatProcessor:
                         )
                         if len(rag_content) > 10000:
                             rag_content = rag_content[:10000] + "\n[Truncated]"
-                        preface.append(untrusted_context_message("retrieved documents", rag_content))
+                        preface.append(dict(untrusted_context_message("retrieved documents", rag_content), _tail=True))
             except Exception as e:
                 logger.warning(f"RAG retrieval failed: {e}")
 

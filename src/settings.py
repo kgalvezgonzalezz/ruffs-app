@@ -56,6 +56,8 @@ DEFAULT_SETTINGS = {
     "tts_conversation_mode": True,
     # RUFFS: cómo te llama RUFFS al hablar («Entendido, Kevin…»); vacío = tu usuario.
     "tts_user_name": "",
+    # RUFFS: decir la palabra clave mientras RUFFS habla lo interrumpe (modo conversación).
+    "tts_barge_in": True,
     # RUFFS: qué lee la lectura automática al terminar la respuesta:
     # "smart" = la respuesta si suena natural, si no un resumen hablado;
     # "summary" = siempre un resumen; "full" = la respuesta completa.

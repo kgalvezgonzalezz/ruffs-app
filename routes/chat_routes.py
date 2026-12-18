@@ -524,7 +524,8 @@ def setup_chat_routes(
         if str(form_data.get("voice_turn", "")).lower() == "true":
             try:
                 from src.spoken_summary import add_voice_turn_prompt, voice_user_name
-                add_voice_turn_prompt(ctx.messages, name=voice_user_name(ctx.user))
+                add_voice_turn_prompt(ctx.messages, name=voice_user_name(ctx.user),
+                                      interrupted=str(form_data.get("voice_interrupted", "")).lower() == "true")
             except Exception as _vt_err:  # noqa: BLE001
                 logger.debug("voice_turn: %s", _vt_err)
 

@@ -23,6 +23,19 @@ UNTRUSTED_CONTEXT_HEADER = (
 )
 
 
+def tail_context_message(label: str, content: Any) -> Dict[str, Any]:
+    """RUFFS: contexto que RUFFS agrega automáticamente y que cambia en cada
+    mensaje (la fecha y hora). Va junto al último mensaje de la persona —no al
+    comienzo— para que el comienzo del pedido sea idéntico y el proveedor lo
+    sirva desde su caché (mucho más barato). Rol «user», como el documento
+    abierto: algunos modelos locales rechazan un «system» a mitad de la conversación."""
+    return {
+        "role": "user",
+        "content": f"[Contexto automático de RUFFS ({label}); no lo escribió la persona]\n{content}",
+        "_tail": True,
+    }
+
+
 def untrusted_context_message(label: str, content: Any) -> Dict[str, Any]:
     """Return an LLM message that keeps retrieved/source text out of system role."""
     text = "" if content is None else str(content)

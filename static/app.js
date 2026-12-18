@@ -4176,6 +4176,7 @@ function startOdysseusApp() {
         keyword: s.tts_wake_word || 'RUFFS',
         wake: s.tts_wake_word_enabled === true && eff !== 'disabled',
         conversation: s.tts_conversation_mode !== false,
+        bargeIn: s.tts_barge_in !== false,
       });
       if (window._updateSendBtnIcon) window._updateSendBtnIcon();
     })

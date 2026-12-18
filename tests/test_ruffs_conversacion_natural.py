@@ -37,7 +37,7 @@ def test_voice_turn_prompt_is_added_to_the_system_message():
     SS.add_voice_turn_prompt(m)
     assert m[0]["role"] == "system" and m[0]["content"] == SS.VOICE_TURN_PROMPT
     routes = (ROOT / "routes/chat_routes.py").read_text(encoding="utf-8")
-    assert 'form_data.get("voice_turn", "")' in routes and "add_voice_turn_prompt(ctx.messages, name=voice_user_name(ctx.user))" in routes
+    assert 'form_data.get("voice_turn", "")' in routes and "add_voice_turn_prompt(ctx.messages, name=voice_user_name(ctx.user)" in routes
     assert "fd.append('voice_turn', 'true')" in CHAT
 
 

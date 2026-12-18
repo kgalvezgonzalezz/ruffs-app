@@ -69,16 +69,22 @@ def test_agent_system_prompt_includes_shared_current_time(monkeypatch):
     monkeypatch.setattr(agent_loop, "_cached_base_prompt_key", None)
 
     messages, _ = agent_loop._build_system_prompt(
-        [],
+        [{"role": "user", "content": "¿qué hay mañana?"}],
         model="gpt-oss-120b",
         active_document=None,
         mcp_mgr=None,
     )
 
+    # RUFFS: la hora va justo antes del último mensaje de la persona (no en el
+    # prompt de sistema del comienzo) para que el proveedor sirva desde caché.
     assert messages[0]["role"] == "system"
-    assert "## Current date and time" in messages[0]["content"]
-    assert "Australia/Brisbane, UTC+10:00" in messages[0]["content"]
     assert "BASE PROMPT" in messages[0]["content"]
+    assert "## Current date and time" not in messages[0]["content"]
+    time_msg = messages[-2]
+    assert messages[-1]["content"] == "¿qué hay mañana?"
+    assert "## Current date and time" in time_msg["content"]
+    assert "Australia/Brisbane, UTC+10:00" in time_msg["content"]
+    assert "_protected" in time_msg     # el agente lo quita antes de enviar
 
 
 def test_calendar_relative_time_parser_handles_dotted_pm(monkeypatch):

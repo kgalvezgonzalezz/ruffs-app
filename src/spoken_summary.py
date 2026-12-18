@@ -252,11 +252,15 @@ VOICE_TURN_PROMPT = (
 )
 
 
-def add_voice_turn_prompt(messages: list, name: str = "") -> list:
+def add_voice_turn_prompt(messages: list, name: str = "", interrupted: bool = False) -> list:
     """Agrega la indicación de estilo hablado al mensaje de sistema (o al inicio)."""
     prompt = VOICE_TURN_PROMPT
     if name:
         prompt += f" La persona se llama {name}: úsalo de vez en cuando, no en cada respuesta."
+    if interrupted:
+        prompt += (" La persona te interrumpió mientras decías en voz alta tu respuesta anterior: "
+                   "esa respuesta sigue completa en el chat, pero puede que no haya escuchado el final. "
+                   "No digas «como te dije» sobre algo del final; si importa, menciónalo brevemente.")
     if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system" \
             and isinstance(messages[0].get("content"), str):
         messages[0] = dict(messages[0], content=messages[0]["content"] + "\n\n" + prompt)
