@@ -848,6 +848,7 @@ async function initTtsSettings() {
   var wakeWordRow = el('set-ttsWakeWordRow');
   var wakeWordKeywordRow = el('set-ttsWakeWordKeywordRow');
   var conversationToggle = el('set-ttsConversationToggle');
+  var userNameInput = el('set-ttsUserName');
   var providerRow = el('set-ttsProviderRow');
 
   function isEndpoint() { return provSel.value.startsWith('endpoint:'); }
@@ -1106,6 +1107,7 @@ async function initTtsSettings() {
     syncAutoPlayModeRow();
     if (wakeWordToggle) wakeWordToggle.checked = settings.tts_wake_word_enabled === true;
     if (conversationToggle) conversationToggle.checked = settings.tts_conversation_mode !== false;
+    if (userNameInput) userNameInput.value = settings.tts_user_name || '';
     if (wakeWordInput && settings.tts_wake_word) wakeWordInput.value = settings.tts_wake_word;
     // Sync wake-word detector enabled state
     if (window.wakeWordDetector) {
@@ -1127,7 +1129,7 @@ async function initTtsSettings() {
   async function saveTTS() {
     try {
       await fetch('/api/auth/settings', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tts_enabled: ttsEnabledToggle ? ttsEnabledToggle.checked : true, tts_provider: provSel.value, tts_model: getModel() || 'tts-1', tts_voice: getVoice() || (provSel.value === 'edge_tts' ? 'es-CL-CatalinaNeural' : ((provSel.value === 'browser' || provSel.value === 'openrouter') ? '' : 'alloy')), tts_speed: speedSelect.value || '1', tts_auto_play: autoPlayToggle ? autoPlayToggle.checked : false, tts_auto_play_mode: autoPlayMode ? autoPlayMode.value : 'smart', tts_wake_word_enabled: wakeWordToggle ? wakeWordToggle.checked : false, tts_wake_word: wakeWordInput ? wakeWordInput.value : 'RUFFS', tts_conversation_mode: conversationToggle ? conversationToggle.checked : true }) });
+        body: JSON.stringify({ tts_enabled: ttsEnabledToggle ? ttsEnabledToggle.checked : true, tts_provider: provSel.value, tts_model: getModel() || 'tts-1', tts_voice: getVoice() || (provSel.value === 'edge_tts' ? 'es-CL-CatalinaNeural' : ((provSel.value === 'browser' || provSel.value === 'openrouter') ? '' : 'alloy')), tts_speed: speedSelect.value || '1', tts_auto_play: autoPlayToggle ? autoPlayToggle.checked : false, tts_auto_play_mode: autoPlayMode ? autoPlayMode.value : 'smart', tts_wake_word_enabled: wakeWordToggle ? wakeWordToggle.checked : false, tts_wake_word: wakeWordInput ? wakeWordInput.value : 'RUFFS', tts_conversation_mode: conversationToggle ? conversationToggle.checked : true, tts_user_name: userNameInput ? userNameInput.value.trim() : '' }) });
       ttsMsg.textContent = 'Saved'; ttsMsg.style.color = 'var(--fg)'; setTimeout(() => { ttsMsg.textContent = ''; }, 2000);
       if (window.aiTTSManager) window.aiTTSManager.checkAvailability();
     } catch (e) { ttsMsg.textContent = 'Failed to save'; ttsMsg.style.color = 'var(--red)'; }
@@ -1297,6 +1299,8 @@ async function initTtsSettings() {
       saveTTS();
     });
   }
+
+  if (userNameInput) userNameInput.addEventListener('change', saveTTS);
 
   // Modo conversación
   if (conversationToggle) {

@@ -523,8 +523,8 @@ def setup_chat_routes(
         # RUFFS: modo conversación — le hablaron por voz: respuesta para oírse.
         if str(form_data.get("voice_turn", "")).lower() == "true":
             try:
-                from src.spoken_summary import add_voice_turn_prompt
-                add_voice_turn_prompt(ctx.messages)
+                from src.spoken_summary import add_voice_turn_prompt, voice_user_name
+                add_voice_turn_prompt(ctx.messages, name=voice_user_name(ctx.user))
             except Exception as _vt_err:  # noqa: BLE001
                 logger.debug("voice_turn: %s", _vt_err)
 

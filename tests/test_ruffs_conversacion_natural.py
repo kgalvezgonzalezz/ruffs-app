@@ -37,7 +37,7 @@ def test_voice_turn_prompt_is_added_to_the_system_message():
     SS.add_voice_turn_prompt(m)
     assert m[0]["role"] == "system" and m[0]["content"] == SS.VOICE_TURN_PROMPT
     routes = (ROOT / "routes/chat_routes.py").read_text(encoding="utf-8")
-    assert 'form_data.get("voice_turn", "")' in routes and "add_voice_turn_prompt(ctx.messages)" in routes
+    assert 'form_data.get("voice_turn", "")' in routes and "add_voice_turn_prompt(ctx.messages, name=voice_user_name(ctx.user))" in routes
     assert "fd.append('voice_turn', 'true')" in CHAT
 
 
@@ -50,10 +50,37 @@ def test_live_reading_wiring():
     assert "(?:---+|\\\\*\\\\*\\\\*+|___+)" in TTS or "---+" in TTS
 
 
-def test_fillers_are_cached_and_only_if_slow():
-    assert "prefetchFillers()" in TTS and "speakFiller()" in TTS
-    assert "const FILLER_MS = 1300;" in VP and "m.speakFiller()" in VP
-    assert "!speaking()" in VP[VP.index("st.fillerTimer = setTimeout"):][:300]
+def test_no_filler_words_first_line_is_a_contextual_ack():
+    # Sin «ajá» ni «a ver»: la primera frase confirma lo pedido (con el nombre).
+    assert "speakFiller" not in TTS and "prefetchFillers" not in TTS and "FILLER" not in VP
+    assert "fetchLine('inicio')" in VP and "const ACK_MIN_MS = 2500;" in VP
+    ack = VP[VP.index("function tryAck()"):][:500]
+    assert "st.spoken > 0" in ack and "ACK_NO_TOOL_MS" in ack and "speaking()" in ack
+    assert "muletillas sueltas" in SS._PROGRESS_PROMPT and "Entendido, Kevin" in SS._PROGRESS_PROMPT
+
+
+def test_persona_and_name(monkeypatch):
+    assert "compañero fiel" in SS.PERSONA and "perro" in SS.PERSONA
+    for prompt in (SS._PROMPT, SS._PROGRESS_PROMPT, SS.VOICE_TURN_PROMPT):
+        assert SS.PERSONA in prompt
+    import src.settings as ST
+    monkeypatch.setattr(ST, "load_settings", lambda: {})
+    assert SS.voice_user_name("kevin") == "Kevin"
+    assert SS.voice_user_name("prueba") == "" and SS.voice_user_name("user_42") == ""
+    monkeypatch.setattr(ST, "load_settings", lambda: {"tts_user_name": "Kevo"})
+    assert SS.voice_user_name("kevin") == "Kevo"
+    m = [{"role": "system", "content": "x"}]
+    SS.add_voice_turn_prompt(m, name="Kevin")
+    assert "se llama Kevin" in m[0]["content"]
+
+
+def test_live_reading_never_reads_reasoning_or_agent_notes():
+    live = TTS[TTS.index("startLive(opts = {})"):]
+    assert "<\\/think(?:ing)?>" in live                      # razonamiento sin etiqueta de apertura
+    assert "thinking process" in live                           # encabezados de razonamiento
+    assert "extractPlainText(text).length <= 300) return;" in live   # notas del agente
+    assert "const foreign = (sent)" in live                     # frases en otro idioma
+    assert "startLive({ agent: true, request: msg })" in CHAT
 
 
 def _node(js):

@@ -101,6 +101,30 @@ def local_spoken(text: str, limit: int = 380) -> str:
     return (out + " " + _closing(t)).strip() if (dropped or truncated) else out
 
 
+# RUFFS: cómo suena RUFFS al hablar (modo conversación, resúmenes, avances).
+PERSONA = (
+    "Al hablar eres un compañero fiel, cercano y amigable: atento, leal y de buen ánimo, como un buen "
+    "amigo que siempre está para ayudar. Cálido y natural, sin exagerar ni hacer chistes forzados. "
+    "No te presentes como un animal ni hagas sonidos o papeles de perro."
+)
+
+
+def voice_user_name(owner=None) -> str:
+    """Cómo llamar a la persona en voz alta: Ajustes («Cómo te llamo») o, si
+    falta, su usuario de RUFFS cuando parece un nombre («kevin» → «Kevin»)."""
+    try:
+        from src.settings import load_settings
+        n = str((load_settings() or {}).get("tts_user_name") or "").strip()
+        if n:
+            return n[:40]
+    except Exception:
+        pass
+    u = str(owner or "").strip()
+    if re.fullmatch(r"[A-Za-zÁÉÍÓÚÑáéíóúñü]{2,20}", u) and u.lower() not in ("admin", "root", "user", "usuario", "prueba", "test", "default"):
+        return u[:1].upper() + u[1:].lower()
+    return ""
+
+
 _PROMPT = (
     "Eres la voz de RUFFS. Te paso la respuesta que RUFFS acaba de escribir en el chat. "
     "Escribe SOLO lo que RUFFS diría en voz alta a la persona, como en una conversación: "
@@ -109,7 +133,7 @@ _PROMPT = (
     "redondea o resume las cifras si hay muchas. No inventes nada que no esté en la respuesta. "
     "Si la respuesta tiene detalles que no caben (tablas, código, listas largas, enlaces), "
     "termina con una frase breve diciendo que el detalle está en pantalla. "
-    "Devuelve únicamente el texto a leer, sin comillas ni explicaciones."
+    "Devuelve únicamente el texto a leer, sin comillas ni explicaciones. " + PERSONA
 )
 
 
@@ -155,18 +179,18 @@ async def spoken_version(text: str, mode: str = "smart", owner=None) -> dict:
 # (lo controla la página); aquí solo se redacta cada una.
 
 _PROGRESS_PROMPT = (
-    "Eres la voz de RUFFS, un asistente, en una conversación hablada. La persona te pidió algo "
-    "por voz y estás trabajando en ello con herramientas. Escribe UNA frase muy corta (máximo 14 "
-    "palabras) que dirías en voz alta ahora mismo, natural y cercana, en el MISMO idioma del pedido, "
-    "en primera persona.\n"
-    "- Si el momento es «inicio»: confirma brevemente lo que vas a hacer (ej.: «Dale, reviso tu "
-    "correo y te cuento.»). No digas resultados.\n"
-    "- Si es «avance»: di SOLO lo que ya terminaste según los pasos completados y, si se sabe, lo "
-    "siguiente (ej.: «Ya tengo tus correos; ahora veo cuál es urgente.»).\n"
-    "Nunca inventes resultados ni cifras que no estén en los pasos. No repitas lo que ya dijiste. "
-    "Sin listas, markdown, emojis, comillas, rutas, direcciones web ni nombres de herramientas "
-    "técnicas (di «busco en internet», no «web_search»). Si no hay nada útil que decir, responde "
-    "exactamente: -"
+    "Eres la voz de RUFFS, el asistente de la persona, en una conversación hablada. Te pidió algo por voz "
+    "y estás trabajando en ello. Escribe UNA frase muy corta (máximo 14 palabras) que dirías en voz alta "
+    "ahora mismo, siempre relacionada con lo que te pidió, en el MISMO idioma del pedido y en primera persona.\n"
+    "- Momento «inicio»: confirma que entendiste y lo que vas a hacer, nombrando a la persona si sabes su "
+    "nombre (ej.: «Entendido, Kevin, reviso tu correo y te cuento.», «Claro, Kevin, comienzo con tu "
+    "resumen.»). No digas resultados.\n"
+    "- Momento «avance»: di SOLO lo que ya terminaste según los pasos completados y, si se sabe, lo "
+    "siguiente (ej.: «Ya tengo tus correos; ahora veo cuál es urgente.»). Aquí no hace falta el nombre.\n"
+    "Nunca inventes resultados ni cifras que no estén en los pasos. No repitas lo que ya dijiste. Nada "
+    "de muletillas sueltas («ajá», «a ver», «mmm»). Sin listas, markdown, emojis, comillas, rutas, "
+    "direcciones web ni nombres técnicos de herramientas (di «busco en internet», no «web_search»). "
+    "Si no hay nada útil que decir, responde exactamente: -\n" + PERSONA
 )
 
 
@@ -190,7 +214,9 @@ async def progress_line(request: str, kind: str = "inicio", steps=None, said=Non
                         elapsed: float = 0, owner=None) -> dict:
     """{speech}: frase de avance para decir en voz alta ('' si no vale la pena)."""
     kind = "avance" if kind == "avance" else "inicio"
-    user = (f"Pedido de la persona: {str(request or '')[:600]}\n"
+    name = voice_user_name(owner)
+    user = (f"Nombre de la persona: {name or '(no se sabe; no inventes uno)'}\n"
+            f"Pedido de la persona: {str(request or '')[:600]}\n"
             f"Momento: {kind} (llevas {int(elapsed or 0)} s trabajando)\n"
             f"Pasos:\n{_steps_text(steps)}\n"
             f"Ya dijiste: {' | '.join(str(x)[:120] for x in (said or [])) or '(nada)'}")
@@ -217,20 +243,23 @@ async def progress_line(request: str, kind: str = "inicio", steps=None, said=Non
 
 # ── Modo conversación: respuestas pensadas para oírse ────────────────────────
 VOICE_TURN_PROMPT = (
-    "MODO CONVERSACIÓN: la persona te está HABLANDO por voz y tu respuesta final se lee en voz alta "
-    "mientras la escribes. Responde como en una conversación hablada: empieza directo por lo "
-    "importante, en 1 a 3 frases breves y naturales, en el idioma de la persona. En esa parte no uses "
-    "tablas, listas, markdown, emojis, enlaces ni código. Si hace falta dar detalles (listas, datos, "
-    "código, pasos), después de esas frases escribe una línea que diga solo --- y debajo el detalle "
-    "para la pantalla (eso no se lee en voz alta). No anuncies lo que vas a hacer en la respuesta final."
+    "MODO CONVERSACIÓN: la persona te está HABLANDO por voz y tu respuesta final se lee en voz alta. "
+    "Responde como en una conversación hablada: empieza directo por lo importante, en 1 a 3 frases "
+    "breves y naturales, en el idioma de la persona. En esa parte no uses tablas, listas, markdown, "
+    "emojis, enlaces ni código. Si hace falta dar detalles (listas, datos, código, pasos), después de "
+    "esas frases escribe una línea que diga solo --- y debajo el detalle para la pantalla (eso no se lee "
+    "en voz alta). No anuncies lo que vas a hacer en la respuesta final. " + PERSONA
 )
 
 
-def add_voice_turn_prompt(messages: list) -> list:
+def add_voice_turn_prompt(messages: list, name: str = "") -> list:
     """Agrega la indicación de estilo hablado al mensaje de sistema (o al inicio)."""
+    prompt = VOICE_TURN_PROMPT
+    if name:
+        prompt += f" La persona se llama {name}: úsalo de vez en cuando, no en cada respuesta."
     if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system" \
             and isinstance(messages[0].get("content"), str):
-        messages[0] = dict(messages[0], content=messages[0]["content"] + "\n\n" + VOICE_TURN_PROMPT)
+        messages[0] = dict(messages[0], content=messages[0]["content"] + "\n\n" + prompt)
     else:
-        messages.insert(0, {"role": "system", "content": VOICE_TURN_PROMPT})
+        messages.insert(0, {"role": "system", "content": prompt})
     return messages

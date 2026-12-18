@@ -14,8 +14,12 @@ const MAX_SPOKEN = 3;
 const ACK_DELAY_MS = 1200;        // tras la primera herramienta: si ya terminó todo, no se dice nada
 const MIN_GAP_MS = 8000;          // entre una frase y la siguiente
 const LONG_TOOL_MS = 20000;       // una sola herramienta larga (p. ej. transcribir) → un avance
-const TICK_MS = 2500;
-const FILLER_MS = 1300;          // sin nada que decir aún a este tiempo → «Ajá», «Mmm, a ver»…
+const TICK_MS = 1000;
+// Primera frase («Entendido, Kevin, reviso tu correo…»): se prepara apenas
+// envías y se dice solo si la tarea no es instantánea — al menos ACK_MIN_MS sin
+// respuesta y, si aún no usa herramientas, ACK_NO_TOOL_MS.
+const ACK_MIN_MS = 2500;
+const ACK_NO_TOOL_MS = 3500;
 
 export function startVoiceProgress(request) {
   const st = {
@@ -30,11 +34,40 @@ export function startVoiceProgress(request) {
     doneSinceLast: 0,
     ackTimer: null,
     tick: null,
-    fillerTimer: null,
+    ackText: null,      // confirmación con contexto, ya redactada (y su audio preparado)
+    ackFailed: false,
   };
 
   const mgr = () => window.aiTTSManager;
   const speaking = () => { const m = mgr(); return !!(m && (m.isPlaying || m._processing)); };
+
+  async function fetchLine(kind) {
+    const r = await fetch('/api/tts/progress', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        request: st.request, kind, said: st.said,
+        elapsed: (Date.now() - st.t0) / 1000,
+        steps: st.steps.slice(-8).map(s => ({ tool: s.tool, command: s.command, done: s.done, ok: s.ok, output: s.output })),
+      }),
+    });
+    const j = r.ok ? await r.json() : {};
+    return (j && typeof j.speech === 'string') ? j.speech.trim() : '';
+  }
+
+  // La confirmación inicial, cuando ya vale la pena decirla.
+  function tryAck() {
+    if (st.finished || st.spoken > 0 || !st.ackText || speaking()) return;
+    const el = Date.now() - st.t0;
+    if (el < ACK_MIN_MS || (!st.steps.length && el < ACK_NO_TOOL_MS)) return;
+    const m = mgr();
+    if (!m || !m.available || m._provider === 'disabled') return;
+    st.spoken = 1;
+    st.said.push(st.ackText);
+    st.lastAt = Date.now();
+    st.doneSinceLast = 0;
+    m.enqueueSpeech(st.ackText, null, null);
+  }
 
   async function say(kind) {
     if (st.finished || st.busy || st.spoken >= MAX_SPOKEN) return;
@@ -46,17 +79,7 @@ export function startVoiceProgress(request) {
     st.lastAt = Date.now();
     st.doneSinceLast = 0;
     try {
-      const r = await fetch('/api/tts/progress', {
-        method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          request: st.request, kind, said: st.said,
-          elapsed: (Date.now() - st.t0) / 1000,
-          steps: st.steps.slice(-8).map(s => ({ tool: s.tool, command: s.command, done: s.done, ok: s.ok, output: s.output })),
-        }),
-      });
-      const j = r.ok ? await r.json() : {};
-      const line = (j && typeof j.speech === 'string') ? j.speech.trim() : '';
+      const line = await fetchLine(kind);
       // Si mientras tanto llegó la respuesta final, la frase ya no viene al caso.
       if (!line || st.finished) { if (!line) st.spoken--; return; }
       st.said.push(line);
@@ -70,7 +93,8 @@ export function startVoiceProgress(request) {
   }
 
   function consider() {
-    if (st.finished || st.spoken >= MAX_SPOKEN || st.spoken === 0) return;
+    if (st.spoken === 0) { tryAck(); return; }
+    if (st.finished || st.spoken >= MAX_SPOKEN) return;
     const now = Date.now();
     if (now - st.lastAt < MIN_GAP_MS) return;
     const running = st.steps.some(s => !s.done);
@@ -78,21 +102,33 @@ export function startVoiceProgress(request) {
     if (st.doneSinceLast >= 2 || (runningLong && now - st.lastAt > LONG_TOOL_MS)) say('avance');
   }
 
-  // Muletilla si la respuesta demora (y aún no se ha dicho nada).
-  st.fillerTimer = setTimeout(() => {
-    st.fillerTimer = null;
+  // Redactar ya la confirmación (y preparar su audio) para que suene al tiro
+  // cuando haga falta; si el pedido se resuelve enseguida, no se dice.
+  (async () => {
     const m = mgr();
-    if (!st.finished && m && !speaking() && m.speakFiller) m.speakFiller();
-  }, FILLER_MS);
+    if (!m || !m.available || m._provider === 'disabled') return;
+    try {
+      const line = await fetchLine('inicio');
+      if (!line) { st.ackFailed = true; return; }
+      st.ackText = line;
+      // Su audio se prepara recién a los 1,5 s: si la respuesta llega antes, no se gasta.
+      if (!m.useBrowserTTS && m._synthOnce) {
+        const pre = () => { if (!st.finished && st.spoken === 0) m._synthOnce(line).catch(() => {}); };
+        setTimeout(pre, Math.max(0, 1500 - (Date.now() - st.t0)));
+      }
+      tryAck();
+    } catch (_) { st.ackFailed = true; }
+  })();
+  st.tick = setInterval(consider, TICK_MS);
 
   return {
     onToolStart(tool, command) {
       if (st.finished) return;
       st.steps.push({ tool: String(tool || ''), command: String(command || '').slice(0, 200), done: false, ok: true, output: '', at: Date.now() });
-      if (st.spoken === 0 && !st.ackTimer) {
+      // Respaldo: si la confirmación preparada falló, pedirla ahora.
+      if (st.spoken === 0 && st.ackFailed && !st.ackTimer) {
         st.ackTimer = setTimeout(() => { st.ackTimer = null; say('inicio'); }, ACK_DELAY_MS);
       }
-      if (!st.tick) st.tick = setInterval(consider, TICK_MS);
       consider();
     },
     onToolOutput(tool, ok, output) {
@@ -112,7 +148,6 @@ export function startVoiceProgress(request) {
     },
     finish() {
       st.finished = true;
-      if (st.fillerTimer) { clearTimeout(st.fillerTimer); st.fillerTimer = null; }
       if (st.ackTimer) { clearTimeout(st.ackTimer); st.ackTimer = null; }
       if (st.tick) { clearInterval(st.tick); st.tick = null; }
     },

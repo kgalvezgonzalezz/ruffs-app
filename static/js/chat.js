@@ -863,7 +863,9 @@ import { startVoiceProgress } from './voiceProgress.js';
         try { _voiceProgress = startVoiceProgress(msg); } catch (_) { _voiceProgress = null; }
         const _mgrL = window.aiTTSManager;
         if (_mgrL && _mgrL.available && _mgrL._provider !== 'disabled' && _mgrL.startLive) {
-          try { _live = _mgrL.startLive({ agent: (Storage.loadToggleState().mode || 'chat') === 'agent' }); } catch (_) { _live = null; }
+          // agent: true siempre — el servidor puede pasar un chat a modo agente
+          // por su cuenta, y ahí el modelo escribe notas entre pasos.
+          try { _live = _mgrL.startLive({ agent: true, request: msg }); } catch (_) { _live = null; }
         }
       }
 

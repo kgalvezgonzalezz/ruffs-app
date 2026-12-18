@@ -69,7 +69,6 @@ class AITTSManager {
             this.autoPlayMode = stats.auto_play_mode || 'smart';
             this.wakeWordEnabled = stats.wake_word_enabled === true;
             this.wakeWord = stats.wake_word || 'RUFFS';
-            this._fillersReady = false;   // la voz pudo cambiar: volver a preparar las muletillas
 
             if (stats.provider === 'browser') {
                 this.useBrowserTTS = true;
@@ -80,8 +79,6 @@ class AITTSManager {
                 }
             } else if (this.available) {
                 this.useBrowserTTS = false;
-                // Modo conversación: dejar listas las muletillas («Ajá», «Mmm, a ver»…).
-                if (stats.conversation_mode !== false) setTimeout(() => this.prefetchFillers(), 6000);
             } else {
                 console.warn('TTS: not available');
             }
@@ -620,35 +617,6 @@ class AITTSManager {
         this._streamSentencesSent = 0;
     }
 
-    // ── RUFFS: muletillas (modo conversación) ──────────────────────────────
-    // Como una persona: «Ajá», «Mmm, a ver» al terminar tú de hablar, si
-    // RUFFS va a demorar. Se generan una vez y quedan guardadas: suenan al tiro.
-    get fillers() {
-        return ['Ajá.', 'Mmm, a ver.', 'Ok, un segundo.', 'Déjame ver.', 'Ya, un momento.', 'Mmm.'];
-    }
-
-    prefetchFillers() {
-        if (this._fillersReady || this.useBrowserTTS || !this.available || this._provider === 'disabled') return;
-        this._fillersReady = true;
-        const list = this.fillers.slice();
-        const next = () => {
-            const t = list.shift();
-            if (!t) return;
-            this._synthOnce(t).catch(() => {}).finally(() => setTimeout(next, 400));
-        };
-        next();
-    }
-
-    speakFiller() {
-        if (!this.available || this._provider === 'disabled' || this.isPlaying || this._processing) return false;
-        const pool = this.fillers.filter(f => !(this._lastFillers || []).includes(f));
-        const t = pool[Math.floor(Math.random() * pool.length)] || 'Ajá.';
-        this._lastFillers = [t].concat(this._lastFillers || []).slice(0, 2);
-        this._queue.push({ text: t, button: null, resetFn: null, last: false });
-        if (!this._processing) this._processQueue();
-        return true;
-    }
-
     // ── RUFFS: lectura en vivo (modo conversación) ──────────────────────────
     // En un turno por voz el modelo contesta en estilo hablado; aquí se lee
     // cada frase apenas está completa, sin esperar la respuesta entera ni un
@@ -660,9 +628,26 @@ class AITTSManager {
         const mgr = this;
         const holdMs = opts.agent ? 900 : 0;
         const st = { text: '', spoken: 0, nonProse: false, timer: null, roundSpoke: false, ended: false };
-        const clean = (t) => String(t || '')
-            .replace(/<think(?:ing)?[^>]*>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, '')
-            .replace(/<\/think(?:ing)?>/gi, '');
+        const clean = (t) => {
+            let c = String(t || '');
+            // Modelos que piensan sin abrir la etiqueta: todo lo anterior a </think> es razonamiento.
+            const close = c.search(/<\/think(?:ing)?>/i);
+            if (close !== -1 && !/<think(?:ing)?[^>]*>/i.test(c.slice(0, close))) c = c.slice(close).replace(/^<\/think(?:ing)?>/i, '');
+            return c.replace(/<think(?:ing)?[^>]*>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi, '')
+                .replace(/<\/think(?:ing)?>/gi, '')
+                // Encabezados de razonamiento que algunos modelos escriben como texto.
+                .replace(/^\s*(?:\*\*)?(?:thinking process|thought process|reasoning|razonamiento)(?:\*\*)?\s*:?[\s\S]*?(?:\n\s*\n|$)/i, '');
+        };
+        // Idioma: si le hablaste en español, no leer frases en inglés (suelen ser
+        // notas internas del modelo).
+        const EN = /\b(?:the|and|to|is|are|you|i|i'll|let|me|my|user|will|need|should|check|now|this|that|with|for|of|it|be|we|let's|okay|first)\b/gi;
+        const ES = /\b(?:el|la|los|las|de|del|que|y|en|para|tu|tus|es|un|una|por|con|ya|te|lo|se|mañana|hoy|aquí|está|son)\b/gi;
+        const reqES = ((String(opts.request || '').match(ES) || []).length >= (String(opts.request || '').match(EN) || []).length);
+        const foreign = (sent) => {
+            if (!reqES) return false;
+            const en = (sent.match(EN) || []).length, es = (sent.match(ES) || []).length;
+            return en >= 2 && en > es;
+        };
         // Solo la parte «para oír»: hasta la línea ---.
         const spokenPart = (t) => {
             const c = clean(t);
@@ -678,12 +663,18 @@ class AITTSManager {
             if (st.ended) return;
             const { text, cut } = spokenPart(st.text);
             if (/```|^\s*\|.*\|\s*$/m.test(text)) { st.nonProse = true; return; }
+            // Modo agente: lo que escribe entre pasos son notas (en pantalla salen
+            // plegadas como razonamiento). Solo se lee en vivo cuando ya es
+            // claramente la respuesta (más de 300 letras); si no, al terminar.
+            if (opts.agent && mgr.extractPlainText(text).length <= 300) return;
             const sents = sentences(mgr.extractPlainText(text));
             // La última puede estar a medias (salvo que ya llegó la línea ---).
             const complete = cut ? sents : sents.slice(0, Math.max(0, sents.length - 1));
-            const fresh = complete.slice(st.spoken);
+            const freshAll = complete.slice(st.spoken);
+            if (!freshAll.length) return;
+            st.spoken += freshAll.length;
+            const fresh = freshAll.filter(f => !foreign(f));
             if (!fresh.length) return;
-            st.spoken += fresh.length;
             st.roundSpoke = true;
             fresh.forEach(f => mgr._queue.push({ text: f, button: null, resetFn: null, last: false }));
             // Generar ya cada frase (no esperar a que termine la anterior): sin silencios.
@@ -720,7 +711,9 @@ class AITTSManager {
                     const remaining = plainAll.slice(st.spoken).join(' ');
                     if (remaining.trim()) rest = st.spoken ? remaining : await mgr.spokenFor(text);
                 } else {
-                    rest = sentences(mgr.extractPlainText(text)).slice(st.spoken).join(' ');
+                    const left = sentences(mgr.extractPlainText(text)).slice(st.spoken);
+                    const ok = left.filter(f => !foreign(f));
+                    rest = (ok.length ? ok : left).join(' ');
                 }
                 const chunks = mgr.splitForSpeech(rest);
                 if (chunks.length) {
