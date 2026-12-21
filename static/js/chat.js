@@ -2111,6 +2111,10 @@ import { startVoiceProgress } from './voiceProgress.js';
                   if (_liveThinkContent) _liveThinkContent.id = _thinkId2;
                   if (_liveThinkToggle) _liveThinkToggle.id = _thinkId2 + '-toggle';
                 }
+                // RUFFS: la ronda terminó pensando y pasó directo a la herramienta: se cierra
+                // el razonamiento aquí. Si quedaba abierto, el globo seguía como «pensando en
+                // vivo» y, con el razonamiento oculto, se veía como una barra fina vacía.
+                if (_thinkOpen) { accumulated += '</think>'; roundText += '</think>'; _thinkOpen = false; }
                 _renderStream(true);
                 // --- Finalize current text bubble (only once per round) ---
                 if (!roundFinalized) {
@@ -2127,6 +2131,8 @@ import { startVoiceProgress } from './voiceProgress.js';
                     var _contentEl3 = _ensureStreamLayout(_body3);
                     _contentEl3.style.minHeight = '';  // clear streaming inflate
                     _contentEl3.innerHTML = markdownModule.processWithThinking(markdownModule.squashOutsideCode(dt));
+                    // Solo razonamiento, sin texto: con el razonamiento oculto no se muestra.
+                    roundHolder.classList.toggle('narration-think-only', !markdownModule.visibleTextWithoutThinking(dt));
                     if (window.hljs) roundHolder.querySelectorAll('pre code').forEach((b) => window.hljs.highlightElement(b));
                   } else {
                     roundHolder.style.display = 'none';

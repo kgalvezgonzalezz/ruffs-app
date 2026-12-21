@@ -406,6 +406,16 @@ export function createCollapsible(contentMarkdown, label = 'details') {
     </div>`;
 }
 
+// RUFFS: el texto que queda al quitar el razonamiento (cerrado o abierto al final).
+// Vacío = la ronda solo pensó.
+export function visibleTextWithoutThinking(text) {
+  return String(text || '')
+    .replace(/<(think(?:ing)?|thought)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, '')
+    .replace(/<\|channel>thought[\s\S]*?(?:<channel\|>|$)/gi, '')
+    .replace(/<\/?(?:think(?:ing)?|thought)\b[^>]*>/gi, '')
+    .trim();
+}
+
 export function processWithThinking(text) {
   const { thinkingBlocks, content, thinkingTime } = extractThinkingBlocks(text);
 
@@ -741,6 +751,7 @@ const markdownModule = {
   processWithThinking,
   createCollapsible,
   hasUnclosedThinkTag,
+  visibleTextWithoutThinking,
   extractThinkingBlocks,
   normalizeThinkingMarkup,
   startsWithReasoningPrefix,

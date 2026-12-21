@@ -2166,7 +2166,11 @@ export function addMessage(role, content, modelName, metadata) {
           wrap.className = 'msg msg-ai' + (r > 0 ? ' msg-continuation' : '');
           // RUFFS: texto seguido de herramientas = narración del agente (se pliega
           // a una línea cuando el razonamiento está oculto).
-          if ((toolsByRound[roundNum] || []).length) wrap.classList.add('agent-narration');
+          if ((toolsByRound[roundNum] || []).length) {
+            wrap.classList.add('agent-narration');
+            // Ronda que solo pensó antes de la herramienta: oculta si se oculta el razonamiento.
+            if (!markdownModule.visibleTextWithoutThinking(txt)) wrap.classList.add('narration-think-only');
+          }
           const roleEl = document.createElement('div');
           roleEl.className = 'role';
           const contModel = modelName || metadata?.model;
