@@ -2733,6 +2733,7 @@ function initAll() {
   initInvestAlertSettings();
   initUnifiedIntegrations();
   initCostCurrency();
+  initHuggingFace();
 }
 
 // RUFFS: moneda del gasto de los chats (pesos chilenos por defecto, o dólares).
@@ -2761,6 +2762,50 @@ async function initCostCurrency() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cost_currency: sel.value }) });
     } catch (_) {}
+  });
+}
+
+// RUFFS: cuenta de Hugging Face para la vista realista del armario (más cuota de GPU gratis).
+async function initHuggingFace() {
+  const campo = el('set-hf-token');
+  const btn = el('set-hf-conectar');
+  if (!campo || !btn || btn.dataset.wired) return;
+  btn.dataset.wired = '1';
+  const estado = el('set-hf-estado');
+  const filaForm = el('set-hf-form-row');
+  const filaBorrar = el('set-hf-borrar-row');
+  function pintar(h) {
+    h = h || {};
+    if (h.conectado) {
+      estado.textContent = h.origen === 'env'
+        ? '✓ Conectado con HF_TOKEN del archivo .env (para cambiarlo, edita ese archivo).'
+        : `✓ Conectado como ${h.cuenta || 'tu cuenta'}.`;
+    } else {
+      estado.textContent = 'Sin cuenta conectada: se usa la cuota gratis sin cuenta.';
+    }
+    filaForm.style.display = h.conectado ? 'none' : '';
+    filaBorrar.style.display = h.origen === 'ruffs' ? '' : 'none';
+  }
+  async function pedir(metodo, cuerpo) {
+    const r = await fetch('/api/armario/hf', { method: metodo, credentials: 'same-origin',
+      headers: cuerpo ? { 'Content-Type': 'application/json' } : {}, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+    let d = null;
+    try { d = await r.json(); } catch (_) { /* sin cuerpo */ }
+    if (!r.ok) throw new Error((d && d.detail) || `Error ${r.status}`);
+    return d;
+  }
+  try { pintar(await pedir('GET')); } catch (_) { estado.textContent = 'El armario no está disponible en este RUFFS.'; }
+  btn.addEventListener('click', async () => {
+    const token = campo.value.trim();
+    if (!token) { campo.focus(); return; }
+    btn.disabled = true; btn.textContent = 'Comprobando…';
+    try { pintar(await pedir('POST', { token })); campo.value = ''; }
+    catch (e) { estado.textContent = '✗ ' + e.message; }
+    finally { btn.disabled = false; btn.textContent = 'Conectar'; }
+  });
+  campo.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); btn.click(); } });
+  el('set-hf-borrar').addEventListener('click', async () => {
+    try { pintar(await pedir('DELETE')); } catch (e) { estado.textContent = '✗ ' + e.message; }
   });
 }
 

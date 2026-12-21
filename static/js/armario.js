@@ -40,6 +40,7 @@
     conAccesorios: new Set(), // claves cuyo resultado tiene accesorios pegados (se pueden pasar por IA)
     porDentro: false,         // polera/camisa metida en el pantalón o la falda
     guardarTimer: null,
+    hf: { conectado: false, origen: '', cuenta: '' },
   };
 
   const el = {
@@ -521,6 +522,7 @@
       else if (r.agregados && r.agregados.length && !ia) aviso('Accesorios pegados encima. Para que se vean reales: ✦ Accesorios con IA');
     } catch (e) {
       aviso(e.message, 'error');
+      if (/cuota/i.test(e.message) && !(S.hf || {}).conectado) setTimeout(() => $('#modal-hf').showModal(), 600);
     } finally {
       clearInterval(tic);
       el.progreso.hidden = true;
@@ -731,6 +733,40 @@
     } catch (err) { aviso(err.message, 'error'); }
   });
 
+  // ─── cuenta de Hugging Face (más cuota para la vista realista) ───────────
+  function pintarHF() {
+    const h = S.hf || {};
+    const b = $('#btn-hf');
+    b.textContent = h.conectado ? `✓ Hugging Face${h.cuenta ? ': ' + h.cuenta : ''} · cuota de tu cuenta` : '✦ Más cuota para la vista realista';
+    b.classList.toggle('conectado', !!h.conectado);
+    $('#hf-pasos').hidden = !!h.conectado;
+    $('#hf-listo').hidden = !h.conectado;
+    $('#hf-nombre').textContent = h.cuenta || (h.origen === 'env' ? 'la cuenta del archivo .env' : 'tu cuenta');
+    $('#hf-nota-env').hidden = h.origen !== 'env';
+    $('#hf-borrar').hidden = h.origen !== 'ruffs';
+    $('#hf-conectar').hidden = !!h.conectado;
+    $('#hf-intro').hidden = !!h.conectado;
+  }
+
+  $('#form-hf').addEventListener('submit', async e => {
+    e.preventDefault();
+    const campo = $('#hf-token');
+    const boton = $('#hf-conectar');
+    boton.disabled = true; boton.textContent = 'Comprobando…';
+    try {
+      S.hf = await api('/hf', json({ token: campo.value.trim() }));
+      campo.value = '';
+      pintarHF();
+      aviso(`Listo: la vista realista usa la cuota de ${S.hf.cuenta || 'tu cuenta'} ✦`, 'ok');
+    } catch (err) { aviso(err.message, 'error'); }
+    finally { boton.disabled = false; boton.textContent = 'Conectar'; }
+  });
+  $('#hf-borrar').addEventListener('click', async () => {
+    if (!(await confirmar('¿Desconectar Hugging Face?', 'Se borra el token de RUFFS. La vista realista vuelve a la cuota gratis sin cuenta.'))) return;
+    try { S.hf = await api('/hf', { method: 'DELETE' }); pintarHF(); aviso('Cuenta de Hugging Face desconectada'); }
+    catch (err) { aviso(err.message, 'error'); }
+  });
+
   // ─── eventos generales ────────────────────────────────────────────────────
   document.addEventListener('click', e => {
     const abrir = e.target.closest('[data-abrir]');
@@ -914,7 +950,7 @@
   async function iniciar() {
     try {
       const d = await api('/estado');
-      Object.assign(S, { avatar: d.avatar, prendas: d.prendas, outfits: d.outfits, categorias: d.categorias, probador: d.probador_disponible });
+      Object.assign(S, { avatar: d.avatar, prendas: d.prendas, outfits: d.outfits, categorias: d.categorias, probador: d.probador_disponible, hf: d.hf || S.hf });
     } catch (e) { aviso('No pude abrir el armario: ' + e.message, 'error'); return; }
     const grupoRopa = crear('optgroup'); grupoRopa.label = 'Ropa';
     const grupoAcc = crear('optgroup'); grupoAcc.label = 'Accesorios';
@@ -927,6 +963,7 @@
     pintarCloset();
     pintarOutfits();
     pintarAvatar();
+    pintarHF();
     moverPista();
     let previas = [];
     try { previas = JSON.parse(localStorage.getItem('armario.puestas') || '[]'); } catch (_) { /* nada */ }

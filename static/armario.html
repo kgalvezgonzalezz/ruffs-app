@@ -77,6 +77,7 @@
         <button class="boton fantasma" id="btn-ia" type="button" hidden title="FLUX.1 Kontext pone tus accesorios con luz y sombras reales (~35 s, gratis en Hugging Face)">✦ Accesorios con IA</button>
         <button class="boton fantasma" id="btn-guardar-outfit" type="button" disabled>Guardar outfit</button>
         <button class="boton fantasma" id="btn-quitar-todo" type="button" disabled>Quitar todo</button>
+        <button class="enlace-cuota" id="btn-hf" type="button" data-abrir="modal-hf">✦ Más cuota para la vista realista</button>
       </div>
       <div class="progreso" id="progreso" hidden>
         <div class="progreso-barra"><span id="progreso-relleno"></span></div>
@@ -174,6 +175,32 @@
   </dialog>
 
   <!-- Guardar outfit -->
+  <dialog class="modal" id="modal-hf">
+    <form class="modal-caja chica" id="form-hf" autocomplete="off">
+      <h2>Más cuota para la vista realista</h2>
+      <p id="hf-intro">La vista realista usa GPU gratis de Hugging Face. Sin cuenta, se acaba con pocas pruebas al día; con una cuenta gratis tienes más.</p>
+      <div id="hf-pasos">
+        <ol class="pasos">
+          <li><a href="https://huggingface.co/join" target="_blank" rel="noopener">Crea una cuenta gratis en Hugging Face</a> (o entra con la tuya).</li>
+          <li><a href="https://huggingface.co/settings/tokens/new?tokenType=read" target="_blank" rel="noopener">Crea un token de tipo «Read»</a>: ponle un nombre como «RUFFS» y toca «Create token».</li>
+          <li>Cópialo y pégalo aquí:</li>
+        </ol>
+        <label>Token de Hugging Face<input name="token" id="hf-token" type="password" placeholder="hf_…" spellcheck="false" autocapitalize="off" maxlength="200" required></label>
+        <p class="nota">Se guarda cifrado en tu RUFFS y solo se usa para la vista realista. Puedes borrarlo cuando quieras.</p>
+      </div>
+      <div id="hf-listo" hidden>
+        <p class="hf-cuenta">✓ Conectado como <b id="hf-nombre"></b></p>
+        <p class="nota" id="hf-nota-env" hidden>Este token viene del archivo .env de RUFFS (HF_TOKEN). Para cambiarlo, edita ese archivo.</p>
+        <p class="nota">¿Se te acaba seguido? Con <a href="https://huggingface.co/pro" target="_blank" rel="noopener">Hugging Face PRO</a> (US$9 al mes) tienes 8 veces más cuota y prioridad en la fila.</p>
+      </div>
+      <div class="modal-acciones">
+        <button class="boton fantasma" type="button" id="hf-borrar" hidden>Desconectar</button>
+        <button class="boton fantasma" type="button" data-cerrar>Cerrar</button>
+        <button class="boton primario" type="submit" id="hf-conectar">Conectar</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="modal" id="modal-outfit">
     <form method="dialog" class="modal-caja chica" id="form-outfit">
       <h2>Guardar outfit</h2>

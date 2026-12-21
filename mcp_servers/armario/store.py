@@ -803,6 +803,57 @@ def borrar_outfit(oid: str) -> None:
         c.execute("DELETE FROM outfits WHERE id = ?", (oid,))
 
 
+# ─── cuenta de Hugging Face (más cuota para la vista realista) ───────────────
+
+_RE_TOKEN = re.compile(r"^hf_[A-Za-z0-9]{20,80}$")
+
+
+def _cifrar(texto: str) -> str:
+    try:
+        from src.secret_storage import encrypt
+        return encrypt(texto)
+    except Exception:  # noqa: BLE001 — sin cryptography o fuera de RUFFS: queda en data/, que no se sube
+        return texto
+
+
+def _descifrar(texto: str) -> str:
+    try:
+        from src.secret_storage import decrypt
+        return decrypt(texto)
+    except Exception:  # noqa: BLE001
+        return "" if texto.startswith("enc:") else texto
+
+
+def token_valido(token: str) -> bool:
+    return bool(_RE_TOKEN.match((token or "").strip()))
+
+
+def hf_token() -> str:
+    """El token guardado desde RUFFS ('' si no hay)."""
+    guardado = _config("hf_token")
+    return _descifrar(guardado).strip() if guardado else ""
+
+
+def guardar_hf(token: str, cuenta: str) -> None:
+    token = (token or "").strip()
+    if not token_valido(token):
+        raise ValueError("Eso no parece un token de Hugging Face (empieza con hf_).")
+    _set_config(hf_token=_cifrar(token), hf_cuenta=(cuenta or "")[:80])
+
+
+def borrar_hf() -> None:
+    _set_config(hf_token="", hf_cuenta="")
+
+
+def estado_hf() -> dict[str, Any]:
+    """Si hay cuenta conectada y de dónde viene, sin mostrar el token."""
+    if (os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN") or "").strip():
+        return {"conectado": True, "origen": "env", "cuenta": ""}
+    if hf_token():
+        return {"conectado": True, "origen": "ruffs", "cuenta": _config("hf_cuenta")}
+    return {"conectado": False, "origen": "", "cuenta": ""}
+
+
 def estado() -> dict[str, Any]:
     return {
         "avatar": obtener_avatar(),
@@ -813,4 +864,5 @@ def estado() -> dict[str, Any]:
                            "requiere": v.get("requiere") or ""}
                        for k, v in CATEGORIAS.items()},
         "recorte_disponible": rembg_disponible(),
+        "hf": estado_hf(),
     }

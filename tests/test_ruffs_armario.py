@@ -2,6 +2,8 @@
 el probador (Hugging Face) se simula y no se quita el fondo con rembg."""
 
 import importlib
+import json
+import sqlite3
 import io
 import sys
 from pathlib import Path
@@ -355,3 +357,48 @@ def test_armario_en_android(A):
     assert ".rejilla { flex: none; max-height: none; overflow: visible" in final
     assert "@media (max-width: 560px)" in final and ".barra-acciones .boton" in final
     assert "grid-template-columns: minmax(0, 1fr)" in css and "repeat(2, minmax(0, 1fr))" in css
+
+
+def test_cuenta_hugging_face_desde_ruffs(A, monkeypatch):
+    """Cualquier usuario conecta su cuenta gratis de Hugging Face desde el armario o Ajustes: el token se
+    comprueba, se guarda cifrado (nunca vuelve al navegador) y el probador lo usa; .env sigue mandando."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    store, tryon, _ = A
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.delenv("HUGGINGFACE_TOKEN", raising=False)
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    sys.modules.pop("routes.armario_routes", None)
+    rutas = importlib.import_module("routes.armario_routes")
+    vistos = []
+
+    def falso_whoami(token):
+        vistos.append(token)
+        if token.endswith("malo"):
+            raise rutas.HTTPException(400, "Hugging Face no aceptó ese token.")
+        return "kev-prueba"
+
+    monkeypatch.setattr(rutas, "_cuenta_hf", falso_whoami)
+    app = FastAPI()
+    app.include_router(rutas.setup_armario_routes())
+    c = TestClient(app)
+    token = "hf_" + "A1b2C3d4" * 4
+    assert c.get("/api/armario/hf").json() == {"conectado": False, "origen": "", "cuenta": ""}
+    assert c.post("/api/armario/hf", json={"token": "hola"}).status_code == 400 and not vistos
+    assert c.post("/api/armario/hf", json={"token": "hf_" + "x" * 30 + "malo"}).status_code == 400
+    r = c.post("/api/armario/hf", json={"token": "  " + token + " "})
+    assert r.status_code == 200 and r.json() == {"conectado": True, "origen": "ruffs", "cuenta": "kev-prueba"}
+    assert token not in json.dumps(c.get("/api/armario/estado").json())       # el token no vuelve al navegador
+    crudo = sqlite3.connect(store.base_dir() / "armario.db").execute(
+        "SELECT valor FROM config WHERE clave = 'hf_token'").fetchone()[0]
+    assert crudo != token and store.hf_token() == token                       # cifrado en la base
+    assert tryon._token() == token
+    monkeypatch.setenv("HF_TOKEN", "hf_delentorno" + "z" * 20)
+    assert tryon._token().startswith("hf_delentorno") and store.estado_hf()["origen"] == "env"
+    monkeypatch.delenv("HF_TOKEN")
+    assert c.delete("/api/armario/hf").json()["conectado"] is False and tryon._token() is None
+    assert "Conecta tu cuenta" in tryon._mensaje(RuntimeError("You have exceeded your free GPU quota"))
+    html = (ROOT / "static" / "armario.html").read_text(encoding="utf-8")
+    assert 'id="modal-hf"' in html and "huggingface.co/settings/tokens/new?tokenType=read" in html
+    assert 'id="set-hf-card"' in (ROOT / "static" / "index.html").read_text(encoding="utf-8")

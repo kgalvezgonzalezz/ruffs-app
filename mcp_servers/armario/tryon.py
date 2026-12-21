@@ -62,15 +62,19 @@ def disponible() -> bool:
 
 
 def _token() -> str | None:
-    return (os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN") or "").strip() or None
+    """HF_TOKEN del entorno (o .env) o, si no, la cuenta conectada en RUFFS (Armario → Más cuota)."""
+    return ((os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN") or "").strip()
+            or store.hf_token() or None)
 
 
 def _cliente(space: str):
-    if space not in _CLIENTES:
+    token = _token()
+    clave = (space, hashlib.sha1((token or "").encode()).hexdigest())   # al cambiar de cuenta se reconecta
+    if clave not in _CLIENTES:
         from gradio_client import Client
 
-        _CLIENTES[space] = Client(space, token=_token(), verbose=False)
-    return _CLIENTES[space]
+        _CLIENTES[clave] = Client(space, token=token, verbose=False)
+    return _CLIENTES[clave]
 
 
 def _ruta_resultado(r: Any) -> str:
@@ -86,8 +90,11 @@ def _mensaje(e: Exception) -> str:
     t = str(e)
     tl = t.lower()
     if "quota" in tl or ("gpu" in tl and "exceed" in tl):
-        return ("Se acabó la cuota gratis de GPU de Hugging Face por hoy. Vuelve a intentarlo más tarde "
-                "o define HF_TOKEN con tu cuenta (más cuota).")
+        if _token():
+            return ("Se acabó la cuota de GPU de tu cuenta de Hugging Face por hoy. Vuelve a intentarlo "
+                    "mañana; con Hugging Face PRO hay 8 veces más.")
+        return ("Se acabó la cuota gratis de GPU de Hugging Face por hoy. Conecta tu cuenta gratis de "
+                "Hugging Face en «Más cuota» para tener más, o vuelve a intentarlo mañana.")
     if "runtime_error" in tl or "invalid state" in tl or "sleeping" in tl or "building" in tl:
         return "El Space no está disponible ahora mismo (dormido o con error)."
     if "queue" in tl and "full" in tl:

@@ -48,6 +48,30 @@ class NuevoOutfit(BaseModel):
     por_dentro: bool = False
 
 
+class TokenHF(BaseModel):
+    token: str = Field(..., max_length=200)
+
+
+def _cuenta_hf(token: str) -> str:
+    """Comprueba el token con Hugging Face y devuelve el nombre de la cuenta."""
+    import httpx
+
+    try:
+        r = httpx.get("https://huggingface.co/api/whoami-v2", headers={"Authorization": "Bearer " + token},
+                      timeout=12)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, "No pude comprobar el token: sin conexión con Hugging Face (%s)." % type(e).__name__)
+    if r.status_code in (401, 403):
+        raise HTTPException(400, "Hugging Face no aceptó ese token. Revisa que lo copiaste completo.")
+    if r.status_code >= 400:
+        raise HTTPException(502, "Hugging Face respondió %s; prueba de nuevo en un rato." % r.status_code)
+    try:
+        datos = r.json()
+    except ValueError:
+        datos = {}
+    return str(datos.get("name") or datos.get("fullname") or "tu cuenta")
+
+
 class MensajeChat(BaseModel):
     rol: str = Field(..., pattern="^(usuario|estilista)$")
     texto: str = Field(..., max_length=4000)
@@ -106,6 +130,30 @@ def setup_armario_routes() -> APIRouter:
         datos = await run_in_threadpool(store.estado)
         datos["probador_disponible"] = tryon.disponible()
         return datos
+
+    @router.get("/hf")
+    async def hf_estado() -> Dict[str, Any]:
+        return await run_in_threadpool(store.estado_hf)
+
+    @router.post("/hf")
+    async def hf_conectar(request: Request, req: TokenHF) -> Dict[str, Any]:
+        from core.middleware import require_admin
+
+        require_admin(request)
+        token = req.token.strip()
+        if not store.token_valido(token):
+            raise HTTPException(400, "Eso no parece un token de Hugging Face: empieza con hf_.")
+        cuenta = await run_in_threadpool(_cuenta_hf, token)
+        await run_in_threadpool(store.guardar_hf, token, cuenta)
+        return await run_in_threadpool(store.estado_hf)
+
+    @router.delete("/hf")
+    async def hf_desconectar(request: Request) -> Dict[str, Any]:
+        from core.middleware import require_admin
+
+        require_admin(request)
+        await run_in_threadpool(store.borrar_hf)
+        return await run_in_threadpool(store.estado_hf)
 
     @router.post("/avatar")
     async def subir_avatar(archivo: UploadFile = File(...)):

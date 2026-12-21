@@ -311,7 +311,17 @@ img { -webkit-user-drag: none; user-select: none; }
 .zona img:not([hidden]) + .zona-texto { display: none; }
 .consejos { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
 .aviso { font-size: 12.5px; }
-.modal-acciones { display: flex; justify-content: flex-end; gap: 8px; }
+.modal-acciones { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.modal a { color: var(--acento); font-weight: 600; }
+.pasos { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--fg); font-size: 14px; }
+.nota { font-size: 12.5px; }
+.hf-cuenta { color: var(--fg) !important; font-size: 15px; }
+.enlace-cuota {
+  flex-basis: 100%; border: 0; background: none; padding: 2px 6px; cursor: pointer;
+  font-size: 12.5px; font-weight: 600; color: var(--muted); transition: color .2s;
+}
+.enlace-cuota:hover { color: var(--acento); }
+.enlace-cuota.conectado { color: var(--acento-3); }
 
 /* ── Estilistas (cajón con chat) ── */
 .punto-vivo { width: 8px; height: 8px; border-radius: 50%; background: var(--acento-3); box-shadow: 0 0 0 0 var(--acento-3); animation: latido 2.4s infinite; }
