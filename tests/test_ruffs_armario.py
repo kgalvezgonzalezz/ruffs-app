@@ -1,0 +1,332 @@
+"""RUFFS: armario virtual — almacén, API de /armario y herramientas MCP. Sin red:
+el probador (Hugging Face) se simula y no se quita el fondo con rembg."""
+
+import importlib
+import io
+import sys
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _png(color=(200, 30, 60), size=(60, 80), alpha=False) -> bytes:
+    im = Image.new("RGBA" if alpha else "RGB", size, color + ((0,) if alpha else ()))
+    if alpha:
+        for x in range(10, 50):
+            for y in range(10, 70):
+                im.putpixel((x, y), color + (255,))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture()
+def A(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUFFS_ARMARIO_DIR", str(tmp_path / "armario"))
+    monkeypatch.syspath_prepend(str(ROOT))
+    for m in ("mcp_servers.armario.server", "mcp_servers.armario.tryon", "mcp_servers.armario.store"):
+        sys.modules.pop(m, None)
+    store = importlib.import_module("mcp_servers.armario.store")
+    tryon = importlib.import_module("mcp_servers.armario.tryon")
+    monkeypatch.setattr(store, "rembg_disponible", lambda: False)
+    llamadas = []
+
+    def falso_leffa(persona, prenda, tipo, seed):
+        llamadas.append(tipo)
+        salida = tmp_path / ("leffa_%d.png" % len(llamadas))
+        Image.new("RGB", (30, 40), (10, 200, 10)).save(salida)
+        return str(salida)
+
+    monkeypatch.setattr(tryon, "_leffa", falso_leffa)
+    monkeypatch.setattr(tryon, "disponible", lambda: True)
+    return store, tryon, llamadas
+
+
+def test_categorias_y_sinonimos(A):
+    store, _, _ = A
+    assert store.normalizar_categoria("Camisa") == "superior"
+    assert store.normalizar_categoria("Polerón") == "abrigo"
+    assert store.normalizar_categoria("jeans") == "inferior"
+    assert store.normalizar_categoria("chaqueta de cuero") == "abrigo"
+    assert store.normalizar_categoria("VESTIDO") == "vestido"
+    assert store.normalizar_categoria("zapatillas") == "calzado"
+    for texto, cat in [("reloj inteligente", "reloj"), ("jockey", "sombrero"), ("lentes de sol", "lentes"),
+                       ("cadena", "collar"), ("cinturón", "cinturon"), ("aros", "aros"), ("mochila", "bolso"),
+                       ("pulsera", "pulsera"), ("bufanda", "bufanda"), ("corbata", "corbata"),
+                       ("pajarita", "corbata"), ("guantes", "accesorio")]:
+        assert store.normalizar_categoria(texto) == cat, texto
+    assert store.normalizar_lado("reloj") == "izquierda"
+    assert store.normalizar_lado("reloj", "Derecha") == "derecha"
+    assert store.normalizar_lado("collar", "derecha") == ""
+    with pytest.raises(ValueError):
+        store.normalizar_lado("reloj", "arriba")
+    with pytest.raises(ValueError):
+        store.normalizar_categoria("nave espacial")
+
+
+def test_guardar_editar_y_borrar_prenda(A):
+    store, _, _ = A
+    p = store.guardar_prenda(_png(), "Polera roja", "polera", "rojo")
+    assert p["categoria"] == "superior" and p["probable"] and not p["recorte"]
+    assert store.ruta_archivo("prendas", p["original"])
+    # un PNG que ya viene sin fondo se usa tal cual, recortado a la prenda
+    q = store.guardar_prenda(_png(alpha=True), "Jeans", "jeans")
+    assert q["recorte"]
+    with Image.open(store.ruta_archivo("prendas", q["recorte"])) as im:
+        assert im.size == (40, 60)
+    store.actualizar_prenda(p["id"], ajuste={"x": 2, "y": -1.5, "escala": 1.2, "basura": 9})
+    assert store.obtener_prenda(p["id"])["ajuste"] == {"x": 2.0, "y": -1.5, "escala": 1.2}
+    assert [x["id"] for x in store.listar_prendas("inferior")] == [q["id"]]
+    store.borrar_prenda(p["id"])
+    assert not store.ruta_archivo("prendas", p["original"])
+    with pytest.raises(KeyError):
+        store.obtener_prenda(p["id"])
+
+
+def test_ranuras_y_medidas(A):
+    store, _, _ = A
+    # silueta simple: cabeza, tronco con brazos separados y piernas
+    im = Image.new("RGBA", (200, 600), (0, 0, 0, 0))
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(im)
+    d.ellipse((80, 0, 120, 55), fill=(200, 150, 120, 255))         # cabeza
+    d.rectangle((92, 55, 108, 75), fill=(200, 150, 120, 255))      # cuello
+    d.rectangle((60, 75, 140, 300), fill=(50, 80, 200, 255))       # tronco
+    d.rectangle((40, 80, 52, 300), fill=(200, 150, 120, 255))      # brazo (derecha del avatar)
+    d.rectangle((148, 80, 160, 300), fill=(200, 150, 120, 255))    # brazo (izquierda del avatar)
+    d.rectangle((70, 300, 130, 590), fill=(20, 20, 20, 255))       # piernas
+    m = store.medir_cuerpo(im)
+    assert 10 < m["hombros"]["y"] < 16 and abs(m["hombros"]["x"] - 50) < 3
+    assert m["munecas"]["derecha"]["x"] < 30 < 70 < m["munecas"]["izquierda"]["x"]
+    t = store.ranuras(m)
+    for clave in ("sombrero", "lentes", "aros", "collar", "bufanda", "corbata", "cinturon", "reloj@izquierda",
+                  "reloj@derecha", "pulsera@derecha", "bolso@izquierda", "calzado", "superior", "abrigo"):
+        assert clave in t, clave
+    assert t["sombrero"]["y"] < t["lentes"]["y"] < t["collar"]["y"] < t["cinturon"]["y"] < t["calzado"]["y"]
+    assert store.ranura_de({"categoria": "reloj", "lado": "derecha"}, t) == t["reloj@derecha"]
+    assert "reloj@izquierda" in store.ranuras(None)
+
+
+def test_rutas_de_archivo_seguras(A):
+    store, _, _ = A
+    assert store.ruta_archivo("prendas", "../armario.db") is None
+    assert store.ruta_archivo("otra", "x.jpg") is None
+    with pytest.raises(ValueError):
+        store.guardar_prenda(b"no soy una imagen", "x", "polera")
+
+
+def test_probar_por_capas_y_cache(A):
+    store, tryon, llamadas = A
+    with pytest.raises(tryon.ErrorProbador):
+        tryon.probar([])
+    store.definir_avatar(_png((220, 200, 180), (90, 240)))
+    arriba = store.guardar_prenda(_png(), "Polera", "superior")
+    abajo = store.guardar_prenda(_png((20, 20, 90)), "Pantalón", "inferior")
+    zapas = store.guardar_prenda(_png((250, 250, 250)), "Zapatillas", "calzado")
+    reloj = store.guardar_prenda(_png((30, 30, 30), alpha=True), "Reloj negro", "reloj", lado="derecha")
+    assert reloj["lado"] == "derecha"
+    r = tryon.probar([arriba["id"], zapas["id"], abajo["id"], reloj["id"]])
+    assert llamadas == ["lower_body", "upper_body"]          # abajo primero, luego arriba
+    assert r["agregados"] == ["Zapatillas", "Reloj negro"] and not r["desde_cache"]
+    assert Path(r["ruta"]).is_file() and r["url"].startswith("/api/armario/archivo/resultados/")
+    r2 = tryon.probar([abajo["id"], arriba["id"]])           # la ropa sola ya estaba hecha
+    assert r2["desde_cache"] and len(llamadas) == 2 and r2["ruta"] != r["ruta"]
+    # cambiar de mano rehace solo la composición, sin volver a llamar a la IA
+    store.actualizar_prenda(reloj["id"], lado="izquierda")
+    r3 = tryon.probar([arriba["id"], abajo["id"], reloj["id"]])
+    assert len(llamadas) == 2 and r3["ruta"] != r["ruta"]
+    # la corbata va con camisa
+    corbata = store.guardar_prenda(_png((120, 20, 40), alpha=True), "Corbata burdeo", "humita")
+    assert corbata["categoria"] == "corbata"
+    with pytest.raises(tryon.ErrorProbador):
+        tryon.probar([corbata["id"], abajo["id"]])
+    assert tryon.probar([arriba["id"], abajo["id"], corbata["id"]])["agregados"] == ["Corbata burdeo"]
+    # accesorios con IA (FLUX.1 Kontext simulado): si falla, se pegan con un aviso
+    def kontext_ok(base, agregados, destino, seed, progreso=None, **k):
+        Image.new("RGB", (30, 40), (1, 2, 3)).save(destino, "JPEG")
+        return destino
+    tryon._integrar_con_ia, original = kontext_ok, tryon._integrar_con_ia
+    ia = tryon.probar([arriba["id"], abajo["id"], reloj["id"]], accesorios_ia=True)
+    assert "Kontext" in ia["modelo"] and not ia["aviso"] and ia["ruta"] != r3["ruta"]
+    def kontext_mal(*a, **k):
+        raise RuntimeError("You have exceeded your GPU quota")
+    tryon._integrar_con_ia = kontext_mal
+    caida = tryon.probar([arriba["id"], abajo["id"], zapas["id"]], accesorios_ia=True)
+    assert "cuota" in caida["aviso"] and "Kontext" not in caida["modelo"]
+    tryon._integrar_con_ia = original
+    # solo accesorios: van sobre la foto del avatar, sin IA
+    r4 = tryon.probar([reloj["id"]])
+    assert r4["agregados"] == ["Reloj negro"] and len(llamadas) == 2
+    with Image.open(r4["ruta"]) as im:
+        assert im.size == (90, 240)
+
+
+def test_api_del_armario(A):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    sys.modules.pop("routes.armario_routes", None)
+    rutas = importlib.import_module("routes.armario_routes")
+    app = FastAPI()
+    app.include_router(rutas.setup_armario_routes())
+    c = TestClient(app)
+    assert c.get("/api/armario/estado").json()["avatar"] is None
+    r = c.post("/api/armario/avatar", files={"archivo": ("yo.png", _png((220, 200, 180), (90, 240)), "image/png")})
+    assert r.status_code == 200, r.text
+    r = c.post("/api/armario/prendas", data={"nombre": "Falda", "categoria": "falda"},
+               files={"archivo": ("falda.png", _png(), "image/png")})
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    assert c.patch("/api/armario/prendas/" + pid, json={"ajuste": {"escala": 0.9}}).json()["ajuste"] == {"escala": 0.9}
+    assert c.post("/api/armario/prendas", data={"categoria": "nave"},
+                  files={"archivo": ("x.png", _png(), "image/png")}).status_code == 400
+    prueba = c.post("/api/armario/probar", json={"prendas": [pid]}).json()
+    assert "ruta" not in prueba and c.get(prueba["url"]).status_code == 200
+    o = c.post("/api/armario/outfits", json={"nombre": "Domingo", "prendas": [pid],
+                                            "resultado": prueba["url"].split("/")[-1]}).json()
+    assert c.get("/api/armario/outfits").json()[0]["url"] == prueba["url"]
+    assert c.delete("/api/armario/outfits/" + o["id"]).status_code == 200
+    assert c.get("/api/armario/archivo/prendas/..%2Farmario.db").status_code == 404
+    assert c.delete("/api/armario/prendas/" + pid).status_code == 200
+    assert c.delete("/api/armario/prendas/" + pid).status_code == 404
+
+
+def test_herramientas_mcp(A, tmp_path):
+    store, _, _ = A
+    srv = importlib.import_module("mcp_servers.armario.server")
+    foto = tmp_path / "polera.png"
+    foto.write_bytes(_png())
+    assert "Prenda guardada" in srv.guardar_prenda(str(foto), "Polera", "polera")
+    assert srv.guardar_prenda(str(tmp_path / "no.png"), "x", "polera").startswith("Error")
+    pid = store.listar_prendas()[0]["id"]
+    assert "Primero define tu avatar" in srv.probar_outfit([pid])[0]
+    yo = tmp_path / "yo.png"
+    yo.write_bytes(_png((220, 200, 180), (90, 240)))
+    assert "Avatar listo" in srv.definir_avatar(str(yo))
+    texto, imagen = srv.probar_outfit([pid])
+    assert texto.startswith("Listo") and imagen.path
+    assert "Outfit guardado" in srv.guardar_outfit("Polera sola", [pid])
+    assert store.listar_outfits()[0]["resultado"].startswith("prueba_")
+    assert "confirmar=true" in srv.borrar_prenda(pid)
+    assert "borrada" in srv.borrar_prenda(pid, confirmar=True)
+    assert '"total": 0' in srv.ver_armario()
+
+
+def test_estilistas_y_outfit(A):
+    store, _, _ = A
+    est = importlib.import_module("mcp_servers.armario.estilistas")
+    lista = est.listar()
+    assert len(lista) == 10 and len({e["id"] for e in lista}) == 10
+    assert {"old_money_hombre", "casual_hombre", "semi_formal", "formal"} <= {e["id"] for e in lista}
+    assert all(e["saludo"] and len(e["sugerencias"]) == 3 and e["color"].startswith("#") for e in lista)
+    camisa = store.guardar_prenda(_png(), "Camisa Oxford", "camisa")
+    chino = store.guardar_prenda(_png((200, 180, 140)), "Chino beige", "pantalón")
+    otro = store.guardar_prenda(_png((20, 20, 20)), "Jeans negros", "jeans")
+    corbata = store.guardar_prenda(_png((120, 20, 40), alpha=True), "Corbata", "corbata")
+    prendas = store.listar_prendas()
+    sistema = est.instrucciones("old_money_hombre", prendas, [camisa["id"]], True)
+    assert camisa["id"] in sistema and "Camisa Oxford" in sistema and "OUTFIT:" in sistema
+    assert "LLEVA PUESTO AHORA EN SU AVATAR: " + camisa["id"] in sistema
+    msgs = est.mensajes("formal", [{"rol": "usuario", "texto": "hola"}, {"rol": "estilista", "texto": "¿ocasión?"}],
+                        prendas, [], False)
+    assert [m["role"] for m in msgs] == ["system", "user", "assistant"]
+    texto, ids = est.separar_outfit(
+        "Te propongo la camisa con el chino.\n**OUTFIT:** %s, %s, %s, inventado, %s" % (
+            camisa["id"], chino["id"], otro["id"], corbata["id"]), prendas)
+    assert texto == "Te propongo la camisa con el chino." and ids == [camisa["id"], chino["id"], corbata["id"]]
+    _, ids = est.separar_outfit("OUTFIT: %s, %s" % (corbata["id"], chino["id"]), prendas)
+    assert ids == [chino["id"]]                                        # corbata sin camisa: fuera
+    assert est.separar_outfit("Solo un consejo.", prendas) == ("Solo un consejo.", [])
+    with pytest.raises(KeyError):
+        est.obtener("nadie")
+
+
+def test_api_chat_estilista(A, monkeypatch):
+    import asyncio
+    store, _, _ = A
+    sys.modules.pop("routes.armario_routes", None)
+    rutas = importlib.import_module("routes.armario_routes")
+    camisa = store.guardar_prenda(_png(), "Camisa blanca", "camisa")
+    visto = {}
+
+    async def falso_llm(url, model, messages, **kw):
+        visto["msgs"] = messages
+        return "<think>pensando</think>Ponte la camisa blanca.\nOUTFIT: %s" % camisa["id"]
+
+    import src.endpoint_resolver as er
+    import src.llm_core as lc
+    monkeypatch.setattr(er, "resolve_endpoint", lambda *a, **k: ("http://x/v1/chat/completions", "modelo-x", {}))
+    monkeypatch.setattr(lc, "llm_call_async", falso_llm)
+    req = rutas.Chat(estilista="formal", mensajes=[{"rol": "usuario", "texto": "¿Qué me pongo?"}])
+    r = asyncio.run(rutas.conversar("usuario", req))
+    assert r == {"texto": "Ponte la camisa blanca.", "outfit": [camisa["id"]], "por_dentro": None, "modelo": "modelo-x"}
+    assert "Alejandro" in visto["msgs"][0]["content"] and visto["msgs"][-1]["content"] == "¿Qué me pongo?"
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        asyncio.run(rutas.conversar("usuario", rutas.Chat(estilista="nadie", mensajes=[{"rol": "usuario", "texto": "x"}])))
+    monkeypatch.setattr(er, "resolve_endpoint", lambda *a, **k: (None, None, None))
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(rutas.conversar("usuario", req))
+    assert e.value.status_code == 503
+
+
+def test_polera_por_dentro_o_por_fuera(A, monkeypatch):
+    """Con la polera por dentro, la IA viste primero la polera y después el pantalón (que la tapa en la
+    cintura); se guarda en el outfit, va en la caché aparte y los estilistas lo pueden indicar."""
+    store, tryon, vistos = A
+    from mcp_servers.armario import estilistas as est
+    camisa = store.guardar_prenda(_png(), "Camisa blanca", "camisa")
+    chino = store.guardar_prenda(_png(), "Pantalón chino", "pantalon")
+    chaqueta = store.guardar_prenda(_png(), "Blazer azul", "blazer")
+    prendas = [chaqueta, chino, camisa]
+    cat = lambda orden: [p["categoria"] for p in orden]
+    assert cat(store.orden_prueba(prendas)) == ["inferior", "superior", "abrigo"]
+    assert cat(store.orden_prueba(prendas, por_dentro=True)) == ["superior", "inferior", "abrigo"]
+    vestido = store.guardar_prenda(_png(), "Vestido negro", "vestido")
+    assert not store.puede_ir_por_dentro([camisa, vestido]) and not store.puede_ir_por_dentro([camisa])
+    assert cat(store.orden_prueba([camisa], por_dentro=True)) == ["superior"]
+
+    store.definir_avatar(_png((220, 200, 180), (90, 240)))
+    vistos.clear()
+    pedidos = []
+
+    class FalsoKontext:
+        def predict(self, imagen, prompt, *a, **k):
+            pedidos.append(prompt)
+            if len(pedidos) > 1:
+                raise RuntimeError("You have exceeded your free GPU quota")
+            salida = store.base_dir() / "kontext.png"
+            Image.new("RGB", (30, 40), (0, 0, 200)).save(salida)
+            return str(salida)
+
+    import sys, types
+    monkeypatch.setitem(sys.modules, "gradio_client", types.SimpleNamespace(handle_file=lambda x: x))
+    monkeypatch.setattr(tryon, "_cliente", lambda space: FalsoKontext())
+    fuera = tryon.probar([camisa["id"], chino["id"]], fondo_limpio=False)
+    assert vistos == ["lower_body", "upper_body"] and fuera["por_dentro"] is False and not pedidos
+    vistos.clear()
+    dentro = tryon.probar([camisa["id"], chino["id"]], fondo_limpio=False, por_dentro=True)
+    assert vistos == ["upper_body", "lower_body"] and dentro["por_dentro"] is True
+    assert len(pedidos) == 1 and "tuck" in pedidos[0].lower() and "Kontext" in dentro["modelo"]
+    assert dentro["clave"] != fuera["clave"] and not dentro["aviso"]
+    vistos.clear()
+    assert tryon.probar([camisa["id"], chino["id"]], fondo_limpio=False, por_dentro=True)["desde_cache"]
+    assert vistos == [] and len(pedidos) == 1
+    # sin cuota para Kontext: queda la foto del probador, con aviso
+    sin = tryon.probar([camisa["id"], chino["id"]], usar_cache=False, fondo_limpio=False, por_dentro=True)
+    assert "No se pudo meter la polera" in sin["aviso"] and "Kontext" not in sin["modelo"]
+
+    o = store.guardar_outfit("Oficina", [camisa["id"], chino["id"]], por_dentro=True)
+    assert store.obtener_outfit(o["id"])["por_dentro"] is True
+    assert store.guardar_outfit("Sin abajo", [camisa["id"]], por_dentro=True)["por_dentro"] is False
+    assert store.guardar_outfit("Casual", [camisa["id"], chino["id"]])["por_dentro"] is False
+
+    linea = "Mete la camisa.\nOUTFIT: %s, %s | por dentro" % (camisa["id"], chino["id"])
+    assert est.separar_outfit(linea, prendas) == ("Mete la camisa.", [camisa["id"], chino["id"]])
+    assert est.por_dentro_de(linea) is True
+    assert est.por_dentro_de("OUTFIT: %s | por fuera" % camisa["id"]) is False
+    assert est.por_dentro_de("OUTFIT: %s" % camisa["id"]) is None
+    assert est.por_dentro_de("Va por dentro, pero sin outfit.") is None

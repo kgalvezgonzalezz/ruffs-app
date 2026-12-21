@@ -30,3 +30,9 @@ PyMuPDF
 # [all]/Azure/audio extras (cloud + heavy). Pinned to a release >30 days old per
 # the dependency-age discussion in issue #485.
 markitdown[docx,pptx,xlsx,xls]==0.1.5
+
+# Armario virtual (mcp_servers/armario + app /armario): quitar el fondo de las
+# prendas. Opcional y de carga diferida: sin rembg las prendas se guardan sin
+# recortar. Corre en la CPU (onnxruntime) y baja su modelo (~170 MB) la primera
+# vez. MIT. (gradio_client, para la prueba realista, ya va en requirements.txt.)
+rembg==2.0.91

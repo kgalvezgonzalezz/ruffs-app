@@ -1,0 +1,211 @@
+"""
+server.py - RUFFS: armario virtual como servidor MCP integrado (stdio).
+
+Herramientas:
+
+* ver_armario      -> prendas guardadas (por categoría), avatar y outfits
+* guardar_prenda   -> guarda la foto de una prenda (quita el fondo en la CPU)
+* definir_avatar   -> guarda tu foto de cuerpo entero como avatar
+* probar_outfit    -> foto realista tuya con esas prendas (Leffa / IDM-VTON en Hugging Face)
+* guardar_outfit   -> guarda una combinación con nombre
+* editar_prenda    -> cambia nombre, categoría, color o notas
+* borrar_prenda    -> borra una prenda (pide confirmar)
+* abrir_armario    -> enlace a la app del closet (/armario)
+
+Los datos quedan en data/armario/ y los comparte la app web.
+
+Uso: python -m mcp_servers.armario.server   o   python mcp_servers/armario/server.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from mcp.server.fastmcp import FastMCP, Image  # noqa: E402
+
+from mcp_servers.armario import estilistas, store, tryon  # noqa: E402
+
+mcp = FastMCP(
+    "ruffs-armario",
+    instructions=(
+        "Armario virtual del usuario: guarda fotos de su ropa, define su avatar (foto de cuerpo entero) y "
+        "genera una foto realista de él vestido con las prendas que elija. Flujo: definir_avatar una vez → "
+        "guardar_prenda por cada foto de ropa (la ruta del adjunto sirve tal cual) → ver_armario para ver los "
+        "ids → probar_outfit con los ids. probar_outfit tarda ~20 s por prenda y gasta cuota gratis de GPU de "
+        "Hugging Face: úsalo cuando el usuario pida verse con la ropa, no para explorar. Zapatos y accesorios "
+        "(sombrero, lentes, aros, collar, bufanda, corbata, cinturón, reloj, pulsera, bolso) no los viste la IA: se pegan "
+        "sobre la foto en su lugar; reloj, pulsera y bolso van en la mano que diga «lado». "
+        "Antes de borrar_prenda con confirmar=true, pregunta."
+    ),
+)
+
+
+_ULTIMAS: dict[tuple, str] = {}      # combinación de prendas -> archivo de su última foto realista
+
+
+def _json(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=1, default=str)
+
+
+def _resumen_prenda(p: dict[str, Any]) -> dict[str, Any]:
+    return {k: p.get(k) for k in ("id", "nombre", "categoria", "lado", "color", "notas", "probable", "creada")} | {
+        "recorte": bool(p.get("recorte"))}
+
+
+def _url_app() -> str:
+    puerto = os.environ.get("RUFFS_SERVER_PORT") or os.environ.get("APP_PORT") or "7100"
+    return "http://127.0.0.1:%s/armario" % puerto
+
+
+@mcp.tool()
+def ver_armario(categoria: str = "") -> str:
+    """Lista las prendas guardadas (opcional: solo una categoría, ver guardar_prenda), si hay avatar y
+    los outfits guardados."""
+    try:
+        prendas = store.listar_prendas(categoria)
+    except ValueError as e:
+        return "Error: %s" % e
+    avatar = store.obtener_avatar()
+    return _json({
+        "avatar": bool(avatar),
+        "total": len(prendas),
+        "prendas": [_resumen_prenda(p) for p in prendas],
+        "outfits": [{"id": o["id"], "nombre": o["nombre"], "prendas": o["prendas"]} for o in store.listar_outfits()],
+        "app": _url_app(),
+        "probador_disponible": tryon.disponible(),
+    })
+
+
+@mcp.tool()
+def guardar_prenda(imagen: str, nombre: str, categoria: str, color: str = "", notas: str = "",
+                   lado: str = "") -> str:
+    """Guarda una prenda o accesorio a partir de una foto (ruta local del adjunto o URL http).
+    categoria: superior (polera, camisa), abrigo (polerón, chaqueta, parka), inferior (pantalón, falda,
+    short), vestido, calzado (zapatos, zapatillas, botas…), sombrero (gorro, jockey), lentes, aros, collar,
+    bufanda, corbata (o humita; va con camisa), cinturon, reloj, pulsera, bolso (cartera, mochila) u
+    accesorio (otro). Se aceptan sinónimos.
+    lado: para reloj, pulsera y bolso, «izquierda» o «derecha» (la mano del usuario).
+    Mejor una foto de la prenda sola, sobre fondo liso."""
+    try:
+        p = store.guardar_prenda(store.leer_origen(imagen), nombre, categoria, color, notas, lado=lado)
+    except (ValueError, OSError) as e:
+        return "Error: %s" % e
+    aviso = "" if p.get("recorte") else (
+        " (sin recorte: instala rembg para quitar el fondo)" if not store.rembg_disponible() else
+        " (no se pudo quitar el fondo)")
+    return "Prenda guardada%s.\n%s" % (aviso, _json(_resumen_prenda(p)))
+
+
+@mcp.tool()
+def definir_avatar(imagen: str) -> str:
+    """Define el avatar del usuario con una foto suya de cuerpo entero (ruta local o URL). Para mejores
+    resultados: de frente, brazos a los costados, ropa ajustada, buena luz y fondo simple."""
+    try:
+        a = store.definir_avatar(store.leer_origen(imagen))
+    except (ValueError, OSError) as e:
+        return "Error: %s" % e
+    return "Avatar listo%s. Ya puedes probarte ropa con probar_outfit o verla en %s" % (
+        "" if a.get("recorte") else " (sin recorte de fondo)", _url_app())
+
+
+@mcp.tool()
+def probar_outfit(prenda_ids: list[str], seed: int = 42, accesorios_ia: bool = False,
+                  fondo_limpio: bool = True, por_dentro: bool = False) -> list:
+    """Genera una foto realista del usuario con esas prendas y accesorios (ids de ver_armario). La IA viste
+    la ropa por capas (abajo/vestido → arriba → abrigo, ~20 s por prenda) y luego se agregan zapatos y
+    accesorios en su lugar. accesorios_ia=true hace que FLUX.1 Kontext los ponga con luz y sombras reales
+    (~35 s más, retoca un poco la cara); úsalo si el usuario pide que se vean más reales. Si ya se generó,
+    sale al instante. fondo_limpio=false deja el fondo original de la foto. por_dentro=true mete la
+    polera/camisa en el pantalón o la falda (lo clásico en looks formales, semi formales y de oficina);
+    por defecto va por fuera."""
+    try:
+        r = tryon.probar([str(i) for i in prenda_ids], seed=int(seed), accesorios_ia=bool(accesorios_ia),
+                         fondo_limpio=bool(fondo_limpio), por_dentro=bool(por_dentro))
+    except (tryon.ErrorProbador, KeyError, ValueError) as e:
+        return ["Error: %s" % (e.args[0] if e.args else e)]
+    _ULTIMAS[(tuple(sorted(str(i) for i in prenda_ids)), bool(r.get("por_dentro")))] = Path(r["ruta"]).name
+    texto = "Listo%s (modelo: %s). Imagen: %s" % (
+        " (ya estaba generada)" if r.get("desde_cache") else "", r.get("modelo") or "?", r.get("ruta"))
+    if r.get("agregados"):
+        texto += "\nAccesorios %s: %s." % ("puestos con IA" if "Kontext" in (r.get("modelo") or "")
+                                             else "pegados encima", ", ".join(r["agregados"]))
+    if r.get("aviso"):
+        texto += "\n" + r["aviso"]
+    if r.get("por_dentro"):
+        texto += "\nPolera/camisa por dentro."
+    return [texto, Image(path=r["ruta"])]
+
+
+@mcp.tool()
+def guardar_outfit(nombre: str, prenda_ids: list[str], por_dentro: bool = False) -> str:
+    """Guarda una combinación de prendas con un nombre (por ejemplo «Lunes oficina»).
+    por_dentro=true: la polera/camisa va metida en el pantalón o la falda."""
+    try:
+        resultado = _ULTIMAS.get((tuple(sorted(str(i) for i in prenda_ids)), bool(por_dentro)), "")
+        o = store.guardar_outfit(nombre, [str(i) for i in prenda_ids], resultado, bool(por_dentro))
+    except (KeyError, ValueError) as e:
+        return "Error: %s" % (e.args[0] if e.args else e)
+    return "Outfit guardado.\n%s" % _json({"id": o["id"], "nombre": o["nombre"], "prendas": o["prendas"],
+                                            "por_dentro": o["por_dentro"]})
+
+
+@mcp.tool()
+def editar_prenda(prenda_id: str, nombre: str = "", categoria: str = "", color: str = "", notas: str = "",
+                  lado: str = "") -> str:
+    """Cambia los datos de una prenda (lado: izquierda/derecha para reloj, pulsera o bolso); los campos
+    vacíos no se tocan."""
+    campos = {k: v for k, v in {"nombre": nombre, "categoria": categoria, "color": color, "notas": notas,
+                                "lado": lado}.items() if v}
+    try:
+        p = store.actualizar_prenda(prenda_id, **campos)
+    except (KeyError, ValueError) as e:
+        return "Error: %s" % (e.args[0] if e.args else e)
+    return _json(_resumen_prenda(p))
+
+
+@mcp.tool()
+def borrar_prenda(prenda_id: str, confirmar: bool = False) -> str:
+    """Borra una prenda y sus fotos. Sin confirmar=true solo muestra cuál se borraría: pregunta antes."""
+    try:
+        p = store.obtener_prenda(prenda_id)
+        if not confirmar:
+            return "Se borraría «%s» (%s) para siempre. Pide confirmación y vuelve a llamar con confirmar=true." % (
+                p["nombre"], p["categoria"])
+        store.borrar_prenda(prenda_id)
+    except KeyError as e:
+        return "Error: %s" % e.args[0]
+    return "Prenda «%s» borrada." % p["nombre"]
+
+
+@mcp.tool()
+def estilista(estilista_id: str = "") -> str:
+    """Sin id: lista los estilistas del armario (old money, casual, semi formal, formal, streetwear,
+    minimalista, athleisure, oficina…). Con id: su criterio de estilo y el closet del usuario, para que
+    respondas como ese estilista y armes outfits con prendas reales (luego probar_outfit con los ids)."""
+    if not estilista_id:
+        return _json([{k: e[k] for k in ("id", "nombre", "titulo", "para")} for e in estilistas.listar()])
+    try:
+        avatar = store.obtener_avatar()
+        return estilistas.instrucciones(estilista_id, store.listar_prendas(), [], bool(avatar)).replace(
+            "Cuando propongas un outfit concreto con prendas del closet, termina con UNA línea exacta",
+            "Cuando propongas un outfit concreto, puedes mostrárselo con probar_outfit; si lo prefieres, deja")
+    except KeyError as e:
+        return "Error: %s" % e.args[0]
+
+
+@mcp.tool()
+def abrir_armario() -> str:
+    """Enlace a la app del closet virtual, donde el usuario ve su avatar y le pone las prendas en 2D."""
+    return "Closet virtual: %s" % _url_app()
+
+
+if __name__ == "__main__":
+    mcp.run()

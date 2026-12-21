@@ -72,6 +72,8 @@ _BUILTIN_SERVERS = {
     "memory":     ("mcp_servers/memory_server.py",     "Built-in: Memory"),
     "rag":        ("mcp_servers/rag_server.py",        "Built-in: RAG"),
     "email":      ("mcp_servers/email_server.py",      "Built-in: Email"),
+    # RUFFS: armario virtual (prendas, avatar y probador realista con IA)
+    "armario":    ("mcp_servers/armario/server.py",    "Built-in: Armario virtual"),
 }
 
 # RUFFS: versión fija del MCP de navegador (Playwright MCP de Microsoft, la que

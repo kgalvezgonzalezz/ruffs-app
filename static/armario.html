@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Armario · RUFFS</title>
+  <link rel="icon" href="/static/icon-192.png">
+  <link rel="stylesheet" href="/static/css/armario.css">
+  <script src="/static/js/armario.js" defer></script>
+</head>
+<body>
+  <header class="barra">
+    <a class="marca" href="/" title="Volver a RUFFS">
+      <span class="marca-icono" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 3a2.5 2.5 0 0 0-1 4.8V9L2.6 16.2A1.6 1.6 0 0 0 3.6 19h16.8a1.6 1.6 0 0 0 1-2.8L13 9V7.8A2.5 2.5 0 1 0 12 3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span>Armario</span>
+    </a>
+    <div class="barra-acciones">
+      <button class="boton fantasma" id="btn-estilistas" type="button" aria-controls="cajon" aria-expanded="false">
+        <span class="punto-vivo" aria-hidden="true"></span> Estilistas</button>
+      <button class="boton fantasma" id="btn-avatar" type="button">Mi avatar</button>
+      <button class="boton primario" id="btn-prenda" type="button"><span aria-hidden="true">＋</span> Prenda</button>
+    </div>
+  </header>
+
+  <main class="escena">
+    <!-- Escenario: el avatar con la ropa puesta -->
+    <section class="escenario" aria-label="Tu avatar">
+      <div class="foco" aria-hidden="true"></div>
+      <div class="lienzo" id="lienzo">
+        <div class="figura" id="figura">
+          <img class="avatar-img" id="avatar-img" alt="Tu avatar" hidden>
+          <svg class="silueta" id="silueta" viewBox="0 0 120 310" aria-hidden="true">
+            <defs><linearGradient id="g-sil" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="currentColor" stop-opacity=".30"/>
+              <stop offset="1" stop-color="currentColor" stop-opacity=".12"/></linearGradient></defs>
+            <circle cx="60" cy="26" r="19" fill="url(#g-sil)"/>
+            <path d="M60 50c-17 0-31 6-35 18l-9 62c-1 6 7 8 9 2l11-46v68l-4 140c0 7 12 7 13 0l12-118h6l12 118c1 7 13 7 13 0l-4-140V86l11 46c2 6 10 4 9-2l-9-62c-4-12-18-18-35-18Z" fill="url(#g-sil)"/>
+          </svg>
+          <div class="capas" id="capas"></div>
+          <img class="foto-real" id="foto-real" alt="Prueba realista" hidden>
+        </div>
+        <div class="sombra-piso" aria-hidden="true"></div>
+      </div>
+
+      <div class="vacio-avatar" id="vacio-avatar" hidden>
+        <p>Sube una foto tuya de cuerpo entero para verte con tu ropa.</p>
+        <button class="boton primario" type="button" data-abrir="modal-avatar">Crear mi avatar</button>
+      </div>
+
+      <div class="ajuste" id="panel-ajuste" hidden>
+        <span class="ajuste-nombre" id="ajuste-nombre"></span>
+        <button class="chip-icono" type="button" data-ajuste="menos" title="Más chica">−</button>
+        <button class="chip-icono" type="button" data-ajuste="mas" title="Más grande">＋</button>
+        <button class="chip-icono" type="button" data-ajuste="izq" title="Girar a la izquierda">⟲</button>
+        <button class="chip-icono" type="button" data-ajuste="der" title="Girar a la derecha">⟳</button>
+        <button class="chip-icono" type="button" data-ajuste="mano" id="btn-mano" title="Cambiar de mano" hidden>⇄</button>
+        <button class="chip-icono" type="button" data-ajuste="reset" title="Posición original">↺</button>
+        <button class="chip-icono peligro" type="button" data-ajuste="quitar" title="Quitármela">✕</button>
+      </div>
+
+      <div class="controles">
+        <div class="interruptor" role="tablist" aria-label="Vista">
+          <button role="tab" class="activo" id="vista-2d" type="button" aria-selected="true">2D</button>
+          <button role="tab" id="vista-real" type="button" aria-selected="false" disabled>Realista</button>
+          <span class="interruptor-pista" aria-hidden="true"></span>
+        </div>
+        <div class="fajado" id="fajado" role="group" aria-label="Polera o camisa" hidden>
+          <span class="fajado-titulo">Polera</span>
+          <button type="button" data-fajado="fuera" aria-pressed="true" class="activo" title="La polera o camisa por encima del pantalón o la falda">Por fuera</button>
+          <button type="button" data-fajado="dentro" aria-pressed="false" title="La polera o camisa metida en el pantalón o la falda: lo clásico en looks formales y semi formales">Por dentro</button>
+        </div>
+        <button class="boton brillo" id="btn-realista" type="button" disabled>
+          <span class="brillo-texto">✦ Verla realista</span>
+        </button>
+        <button class="boton fantasma" id="btn-ia" type="button" hidden title="FLUX.1 Kontext pone tus accesorios con luz y sombras reales (~35 s, gratis en Hugging Face)">✦ Accesorios con IA</button>
+        <button class="boton fantasma" id="btn-guardar-outfit" type="button" disabled>Guardar outfit</button>
+        <button class="boton fantasma" id="btn-quitar-todo" type="button" disabled>Quitar todo</button>
+      </div>
+      <div class="progreso" id="progreso" hidden>
+        <div class="progreso-barra"><span id="progreso-relleno"></span></div>
+        <p id="progreso-texto">Probando…</p>
+      </div>
+    </section>
+
+    <!-- Closet: las prendas guardadas -->
+    <section class="closet" aria-label="Tu closet">
+      <div class="closet-cabeza">
+        <h1>Tu closet <span class="contador" id="contador">0</span></h1>
+        <nav class="filtros" id="filtros" aria-label="Categorías"></nav>
+      </div>
+      <div class="barra-colgador" aria-hidden="true"></div>
+      <div class="rejilla" id="rejilla"></div>
+      <div class="vacio-closet" id="vacio-closet" hidden>
+        <div class="percha-vacia" aria-hidden="true">
+          <svg viewBox="0 0 64 40"><path d="M32 4a5 5 0 0 0-2 9.6V16L4 32a3 3 0 0 0 2 6h52a3 3 0 0 0 2-6L34 16v-2.4A5 5 0 1 0 32 4Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <p>Tu closet está vacío. Sube fotos de tu ropa, de a una prenda, sobre un fondo liso.</p>
+        <button class="boton primario" type="button" data-abrir="modal-prenda">Subir mi primera prenda</button>
+      </div>
+
+      <div class="outfits" id="bloque-outfits" hidden>
+        <h2>Outfits guardados</h2>
+        <div class="outfits-lista" id="outfits"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Estilistas: chat con expertos en distintos estilos -->
+  <aside class="cajon" id="cajon" aria-label="Estilistas" aria-hidden="true">
+    <div class="cajon-cabeza">
+      <div>
+        <h2>Tus estilistas</h2>
+        <p class="cajon-sub" id="cajon-sub">Elige con quién hablar</p>
+      </div>
+      <div class="cajon-acciones">
+        <button class="chip-icono" type="button" id="btn-nueva-conv" title="Nueva conversación">↺</button>
+        <button class="chip-icono" type="button" id="btn-cerrar-cajon" title="Cerrar">✕</button>
+      </div>
+    </div>
+    <div class="equipo" id="equipo" role="listbox" aria-label="Estilistas"></div>
+    <div class="conversacion" id="conversacion" aria-live="polite"></div>
+    <div class="sugerencias" id="sugerencias"></div>
+    <form class="redactar" id="form-chat">
+      <textarea id="chat-texto" rows="1" maxlength="2000" placeholder="Pregúntale qué ponerte…"></textarea>
+      <button class="enviar" type="submit" id="chat-enviar" aria-label="Enviar">↑</button>
+    </form>
+  </aside>
+
+  <!-- Subir prenda -->
+  <dialog class="modal" id="modal-prenda">
+    <form method="dialog" class="modal-caja" id="form-prenda">
+      <h2>Nueva prenda</h2>
+      <label class="zona" id="zona-prenda">
+        <input type="file" accept="image/*" name="archivo" id="archivo-prenda" required>
+        <img alt="" id="vista-prenda" hidden>
+        <span class="zona-texto">Arrastra una foto o haz clic<br><small>La prenda o el accesorio solo, con fondo liso</small></span>
+      </label>
+      <div class="campos">
+        <label>Nombre<input name="nombre" maxlength="80" placeholder="Polera blanca básica"></label>
+        <label>Categoría<select name="categoria" id="sel-categoria" required></select></label>
+        <label>Color<input name="color" maxlength="40" placeholder="blanco"></label>
+        <label id="campo-lado" hidden>Mano<select name="lado">
+          <option value="izquierda">Izquierda</option><option value="derecha">Derecha</option></select></label>
+      </div>
+      <div class="modal-acciones">
+        <button class="boton fantasma" value="cancelar" type="button" data-cerrar>Cancelar</button>
+        <button class="boton primario" type="submit" id="enviar-prenda">Guardar en mi closet</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Avatar -->
+  <dialog class="modal" id="modal-avatar">
+    <form method="dialog" class="modal-caja" id="form-avatar">
+      <h2>Tu avatar</h2>
+      <label class="zona alta" id="zona-avatar">
+        <input type="file" accept="image/*" name="archivo" id="archivo-avatar" required>
+        <img alt="" id="vista-avatar" hidden>
+        <span class="zona-texto">Una foto tuya de cuerpo entero</span>
+      </label>
+      <ul class="consejos">
+        <li>De frente, con los brazos a los costados</li>
+        <li>Ropa ajustada y buena luz</li>
+        <li>Fondo simple, sin otras personas</li>
+      </ul>
+      <p class="aviso">Para la prueba realista, tu foto se envía a un Space público de Hugging Face. El resto queda en tu equipo.</p>
+      <div class="modal-acciones">
+        <button class="boton fantasma" type="button" data-cerrar>Cancelar</button>
+        <button class="boton primario" type="submit" id="enviar-avatar">Usar esta foto</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Guardar outfit -->
+  <dialog class="modal" id="modal-outfit">
+    <form method="dialog" class="modal-caja chica" id="form-outfit">
+      <h2>Guardar outfit</h2>
+      <label>Nombre<input name="nombre" maxlength="80" placeholder="Lunes de oficina" required></label>
+      <div class="modal-acciones">
+        <button class="boton fantasma" type="button" data-cerrar>Cancelar</button>
+        <button class="boton primario" type="submit">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirmar -->
+  <dialog class="modal" id="modal-confirmar">
+    <form method="dialog" class="modal-caja chica">
+      <h2 id="confirmar-titulo">¿Seguro?</h2>
+      <p id="confirmar-texto"></p>
+      <div class="modal-acciones">
+        <button class="boton fantasma" value="no">Cancelar</button>
+        <button class="boton peligro" value="si">Borrar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="avisos" id="avisos" aria-live="polite"></div>
+</body>
+</html>

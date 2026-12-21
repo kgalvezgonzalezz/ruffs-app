@@ -1146,6 +1146,13 @@ app.include_router(setup_compare_routes(session_manager))
 from routes.prefs_routes import setup_prefs_routes
 app.include_router(setup_prefs_routes())
 
+# RUFFS: armario virtual (app /armario + MCP integrado mcp_servers/armario)
+try:
+    from routes.armario_routes import setup_armario_routes
+    app.include_router(setup_armario_routes())
+except Exception as _e_armario:  # noqa: BLE001 — opcional: RUFFS arranca igual
+    logger.warning(f"Armario virtual no disponible: {_e_armario}")
+
 # Backup (export/import user data)
 from routes.backup_routes import setup_backup_routes
 app.include_router(setup_backup_routes(memory_manager, preset_manager, skills_manager))
@@ -1277,6 +1284,11 @@ async def serve_tasks(request: Request):
 @app.get("/library")
 async def serve_library(request: Request):
     return await serve_index(request)
+
+@app.get("/armario")
+async def serve_armario(request: Request):
+    """RUFFS: closet virtual (tus prendas sobre tu avatar 2D + prueba realista)."""
+    return _serve_html_with_nonce(request, abs_join(BASE_DIR, "static/armario.html"))
 
 @app.get("/backgrounds")
 async def serve_backgrounds(request: Request):

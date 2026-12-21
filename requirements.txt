@@ -78,3 +78,6 @@ certifi
 
 # RUFFS: navegador en vivo (CDP con Chrome/Edge)
 websockets>=12
+
+# RUFFS: armario virtual — prueba realista con Spaces gratuitos de Hugging Face (MIT)
+gradio_client==2.7.2

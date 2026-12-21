@@ -583,6 +583,11 @@ _SERVER_ALIASES = {
                 "oferta laboral", "ofertas laborales", "ofertas de trabajo", "oferta de trabajo", "buscar trabajo",
                 "busca trabajo", "vacante", "vacantes", "currículum", "curriculum", "computrabajo", "getonboard",
                 "get on board", "indeed", "linkedin jobs", "candidatura", "candidaturas"),
+    # RUFFS: armario virtual y probador de ropa (mcp_servers/armario)
+    "armario": ("armario", "closet", "clóset", "ropero", "mi ropa", "prenda", "prendas", "outfit", "outfits",
+                "probador", "pruébame", "pruebame", "probarme", "vísteme", "visteme", "vestirme", "avatar",
+                "polera", "poleras", "polerón", "poleron", "pantalón", "pantalon", "jeans", "chaqueta",
+                "vestido", "falda", "zapatillas", "qué me pongo", "que me pongo", "combinar ropa"),
     # RUFFS: revisar y recomendar inversiones (mcp_servers/investment_advisor)
     "inversiones": ("inversión", "inversion", "inversiones", "invertir", "invierto", "invierte", "acciones",
                     "etf", "etfs", "fondo mutuo", "fondos mutuos", "portafolio", "cartera de inversión",

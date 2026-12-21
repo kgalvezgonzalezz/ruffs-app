@@ -1,0 +1,200 @@
+"""
+routes/armario_routes.py - RUFFS: API de la app del closet virtual (/armario).
+
+Usa el mismo almacén que el MCP del armario (mcp_servers/armario/store.py), así
+lo que guardas en el chat aparece en la app y al revés. Todas las rutas quedan
+tras el login de RUFFS (AuthMiddleware).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from mcp_servers.armario import estilistas, store, tryon
+
+logger = logging.getLogger(__name__)
+
+_MIME = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+
+
+class EditarPrenda(BaseModel):
+    nombre: Optional[str] = Field(None, max_length=80)
+    categoria: Optional[str] = Field(None, max_length=40)
+    color: Optional[str] = Field(None, max_length=40)
+    notas: Optional[str] = Field(None, max_length=300)
+    lado: Optional[str] = Field(None, max_length=12)
+    ajuste: Optional[Dict[str, float]] = None
+
+
+class Probar(BaseModel):
+    prendas: List[str] = Field(..., min_length=1, max_length=20)
+    seed: int = 42
+    nueva: bool = False
+    accesorios_ia: bool = False
+    fondo_limpio: bool = True
+    por_dentro: bool = False
+
+
+class NuevoOutfit(BaseModel):
+    nombre: str = Field("Outfit", max_length=80)
+    prendas: List[str] = Field(..., min_length=1, max_length=20)
+    resultado: str = Field("", max_length=80)
+    por_dentro: bool = False
+
+
+class MensajeChat(BaseModel):
+    rol: str = Field(..., pattern="^(usuario|estilista)$")
+    texto: str = Field(..., max_length=4000)
+
+
+class Chat(BaseModel):
+    estilista: str = Field(..., max_length=40)
+    mensajes: List[MensajeChat] = Field(..., min_length=1, max_length=60)
+    puestas: List[str] = Field(default_factory=list, max_length=20)
+
+
+async def conversar(owner: Optional[str], req: Chat) -> Dict[str, Any]:
+    """Una respuesta del estilista con el modelo que el usuario configuró en RUFFS."""
+    from src.endpoint_resolver import resolve_endpoint
+    from src.llm_core import llm_call_async
+    from src.text_helpers import strip_think
+
+    try:
+        estilistas.obtener(req.estilista)
+    except KeyError as e:
+        raise HTTPException(404, e.args[0])
+    url, model, headers = resolve_endpoint("default", owner=owner)
+    if not url or not model:
+        raise HTTPException(503, "No hay un modelo configurado en RUFFS. Elige uno en Ajustes → Modelos.")
+    prendas = await run_in_threadpool(store.listar_prendas)
+    hay_avatar = bool(await run_in_threadpool(store.obtener_avatar))
+    msgs = estilistas.mensajes(req.estilista, [m.model_dump() for m in req.mensajes], prendas, req.puestas,
+                               hay_avatar)
+    try:
+        crudo = await llm_call_async(url, model, msgs, temperature=0.7, max_tokens=900, headers=headers,
+                                     prompt_type="armario_estilista")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Estilista %s: %s", req.estilista, e)
+        raise HTTPException(502, "El modelo no respondió: %s" % str(e)[:200])
+    limpio = strip_think(crudo or "")
+    texto, outfit = estilistas.separar_outfit(limpio, prendas)
+    if not texto and not outfit:
+        raise HTTPException(502, "El modelo respondió vacío. Prueba de nuevo.")
+    return {"texto": texto, "outfit": outfit, "por_dentro": estilistas.por_dentro_de(limpio), "modelo": model}
+
+
+async def _leer(archivo: UploadFile) -> bytes:
+    datos = await archivo.read(store.MAX_BYTES + 1)
+    if not datos:
+        raise HTTPException(400, "El archivo está vacío.")
+    if len(datos) > store.MAX_BYTES:
+        raise HTTPException(413, "La imagen pesa más de 15 MB.")
+    return datos
+
+
+def setup_armario_routes() -> APIRouter:
+    router = APIRouter(prefix="/api/armario", tags=["armario"])
+
+    @router.get("/estado")
+    async def estado() -> Dict[str, Any]:
+        datos = await run_in_threadpool(store.estado)
+        datos["probador_disponible"] = tryon.disponible()
+        return datos
+
+    @router.post("/avatar")
+    async def subir_avatar(archivo: UploadFile = File(...)):
+        datos = await _leer(archivo)
+        try:
+            return await run_in_threadpool(store.definir_avatar, datos)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @router.post("/prendas")
+    async def subir_prenda(archivo: UploadFile = File(...), nombre: str = Form(""),
+                           categoria: str = Form(...), color: str = Form(""), notas: str = Form(""),
+                           lado: str = Form("")):
+        datos = await _leer(archivo)
+        try:
+            return await run_in_threadpool(lambda: store.guardar_prenda(datos, nombre, categoria, color, notas,
+                                                                        lado=lado))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @router.patch("/prendas/{pid}")
+    async def editar_prenda(pid: str, cambios: EditarPrenda):
+        try:
+            return await run_in_threadpool(lambda: store.actualizar_prenda(pid, **cambios.model_dump()))
+        except KeyError as e:
+            raise HTTPException(404, e.args[0])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @router.delete("/prendas/{pid}")
+    async def borrar_prenda(pid: str):
+        try:
+            p = await run_in_threadpool(store.borrar_prenda, pid)
+        except KeyError as e:
+            raise HTTPException(404, e.args[0])
+        return {"ok": True, "id": p["id"]}
+
+    @router.post("/probar")
+    async def probar(req: Probar):
+        try:
+            r = await run_in_threadpool(lambda: tryon.probar(req.prendas, req.seed, not req.nueva,
+                                                             accesorios_ia=req.accesorios_ia,
+                                                             fondo_limpio=req.fondo_limpio,
+                                                             por_dentro=req.por_dentro))
+        except tryon.ErrorProbador as e:
+            raise HTTPException(409, str(e))
+        except KeyError as e:
+            raise HTTPException(404, e.args[0])
+        r.pop("ruta", None)
+        return r
+
+    @router.get("/outfits")
+    async def outfits():
+        return await run_in_threadpool(store.listar_outfits)
+
+    @router.post("/outfits")
+    async def nuevo_outfit(req: NuevoOutfit):
+        try:
+            return await run_in_threadpool(store.guardar_outfit, req.nombre, req.prendas, req.resultado,
+                                         req.por_dentro)
+        except KeyError as e:
+            raise HTTPException(404, e.args[0])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @router.delete("/outfits/{oid}")
+    async def borrar_outfit(oid: str):
+        try:
+            await run_in_threadpool(store.borrar_outfit, oid)
+        except KeyError as e:
+            raise HTTPException(404, e.args[0])
+        return {"ok": True}
+
+    @router.get("/estilistas")
+    async def lista_estilistas():
+        return estilistas.listar()
+
+    @router.post("/chat")
+    async def chat(request: Request, req: Chat):
+        from src.auth_helpers import get_current_user
+
+        return await conversar(get_current_user(request), req)
+
+    @router.get("/archivo/{tipo}/{nombre}")
+    async def archivo(tipo: str, nombre: str):
+        p = store.ruta_archivo(tipo, nombre)
+        if not p:
+            raise HTTPException(404, "No existe.")
+        return FileResponse(str(p), media_type=_MIME.get(p.suffix.lstrip(".").lower(), "application/octet-stream"),
+                            headers={"Cache-Control": "private, max-age=86400"})
+
+    return router
