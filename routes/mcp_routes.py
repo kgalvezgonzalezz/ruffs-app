@@ -111,6 +111,44 @@ def _load_disabled_map():
 def setup_mcp_routes(mcp_manager: McpManager):
     """Setup MCP routes with the provided manager."""
 
+    # RUFFS: integraciones por chat (menú «Más herramientas → Integraciones»).
+    @router.get("/chat/{session_id}")
+    def chat_integrations(request: Request, session_id: str):
+        """Servidores MCP activos y si están encendidos en este chat."""
+        require_admin(request)
+        from src.chat_integrations import disabled_servers
+        off = disabled_servers(session_id)
+        db = SessionLocal()
+        try:
+            out = []
+            for srv in db.query(McpServer).all():
+                if not srv.is_enabled:
+                    continue
+                st = mcp_manager.get_server_status(srv.id)
+                out.append({
+                    "id": srv.id,
+                    "name": srv.name,
+                    "status": st.get("status", "disconnected"),
+                    "tool_count": st.get("tool_count", 0),
+                    "on": srv.id not in off,
+                })
+            out.sort(key=lambda s: (s["name"] or "").lower())
+            return {"servers": out}
+        finally:
+            db.close()
+
+    @router.post("/chat/{session_id}")
+    async def set_chat_integration(request: Request, session_id: str):
+        """Enciende o apaga un servidor MCP solo en este chat."""
+        require_admin(request)
+        body = await request.json()
+        server_id = str(body.get("server_id") or "").strip()
+        if not server_id:
+            raise HTTPException(400, "Falta server_id")
+        from src.chat_integrations import set_enabled
+        off = set_enabled(session_id, server_id, bool(body.get("enabled", True)))
+        return {"ok": True, "off": sorted(off)}
+
     @router.get("/servers")
     def list_servers(request: Request):
         """List all configured MCP servers with connection status."""

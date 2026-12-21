@@ -8,6 +8,7 @@ import { clearDockSide } from './modalSnap.js';
 import { sortModelIds } from './modelSort.js';
 import { isAltGrEvent } from './platform.js';
 import { authorizeButton, bindAuthorize } from './mcpAuth.js';
+import currencyModule from './currency.js';
 
 let initialized = false;
 let modalEl = null;
@@ -2731,6 +2732,36 @@ function initAll() {
   initReminderSettings();
   initInvestAlertSettings();
   initUnifiedIntegrations();
+  initCostCurrency();
+}
+
+// RUFFS: moneda del gasto de los chats (pesos chilenos por defecto, o dólares).
+async function initCostCurrency() {
+  const sel = el('set-cost-currency');
+  if (!sel || sel.dataset.wired) return;
+  sel.dataset.wired = '1';
+  const hint = el('set-cost-currency-hint');
+  async function showHint() {
+    if (!hint) return;
+    if (sel.value !== 'CLP') { hint.textContent = ''; return; }
+    const rate = await currencyModule.loadRate();
+    hint.textContent = rate ? `Dólar usado: 1 USD = ${Math.round(rate).toLocaleString('es-CL')} CLP` : '';
+  }
+  try {
+    const res = await fetch('/api/auth/settings', { credentials: 'same-origin' });
+    const s = await res.json();
+    sel.value = String(s.cost_currency || 'CLP').toUpperCase() === 'USD' ? 'USD' : 'CLP';
+  } catch (_) { sel.value = currencyModule.getCurrency(); }
+  showHint();
+  sel.addEventListener('change', async () => {
+    currencyModule.setCurrency(sel.value);
+    showHint();
+    try {
+      await fetch('/api/auth/settings', { method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cost_currency: sel.value }) });
+    } catch (_) {}
+  });
 }
 
 // RUFFS: avisos de inversión (canal por defecto, correo y lista de alertas).

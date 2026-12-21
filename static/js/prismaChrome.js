@@ -8,6 +8,7 @@
 // so the original layout stays exactly as it was.
 
 import { getSessionCost } from './chatRenderer.js';
+import { formatCost, costDetail } from './currency.js';
 
 const SKIN_CLASS = 'skin-prisma';
 const $ = (id) => document.getElementById(id);
@@ -24,8 +25,7 @@ let _statsTimer = null;
 
 // ── Formatting ──
 function _fmtCost(v) {
-  if (!(v > 0)) return '';
-  return '$' + (v < 0.01 ? v.toFixed(4) : v < 1 ? v.toFixed(3) : v.toFixed(2));
+  return formatCost(v);   // RUFFS: en la moneda elegida (CLP por defecto)
 }
 function _shortModel(label) {
   const t = String(label || '').trim();
@@ -44,11 +44,11 @@ function _sessionStats() {
     const v = parseFloat(el.dataset.costUsd);
     if (v > 0) sum += v;
   });
-  // Cost accumulated live in this browser (covers turns whose history lacks
-  // usage data); take whichever is larger so nothing is double counted.
+  // RUFFS: la suma del historial es el total real del chat. El contador del
+  // navegador solo sirve si el historial no trae costos (chats muy antiguos).
   let live = 0;
-  try { live = getSessionCost() || 0; } catch (_) {}
-  out.cost = Math.max(sum, live);
+  if (!(sum > 0)) { try { live = getSessionCost() || 0; } catch (_) {} }
+  out.cost = sum > 0 ? sum : live;
   const withCtx = hist.querySelectorAll('[data-ctx-pct]');
   if (withCtx.length) {
     const v = parseFloat(withCtx[withCtx.length - 1].dataset.ctxPct);
@@ -71,7 +71,7 @@ function _renderStats() {
     const c = _fmtCost(st.cost);
     if (c) parts.push(c);
     sub.textContent = parts.join(' · ');
-    sub.title = c ? `Session cost (real, reported by the provider): ${c}` : '';
+    sub.title = c ? `Gasto del chat (real, informado por el proveedor): ${costDetail(st.cost)}` : '';
   }
   if (ctxWrap) {
     const welcome = ($('chat-container') || {}).classList?.contains('welcome-active');
@@ -287,6 +287,7 @@ function apply() {
   _observe($('chat-container'), { attributes: true, attributeFilter: ['class'] }, _scheduleStats);
   _observe($('session-cost-display'), { childList: true, characterData: true, subtree: true }, _scheduleStats);
   _listen(window, 'ruffs:metrics', _scheduleStats);
+  _listen(window, 'ruffs:currency', _scheduleStats);
   _scheduleStats();
 }
 

@@ -1003,6 +1003,7 @@ def setup_chat_routes(
                 # ── Agent mode: full agent loop with tools ──
                 _agent_rounds = 0
                 _agent_tool_calls = 0
+                _cost_so_far = {}    # RUFFS: gasto acumulado del turno (por si se detiene)
                 _answered_by = None  # set if the selected model failed and a fallback answered
                 try:
                     from src.settings import get_setting
@@ -1059,6 +1060,9 @@ def setup_chat_routes(
                                     last_metrics = data.get("data", {})
                                     last_metrics["model"] = _answered_by or sess.model
                                     yield f'data: {json.dumps({"type": "metrics", "data": last_metrics})}\n\n'
+                                elif data.get("type") == "cost_progress":
+                                    # Interno: no va al navegador. Sirve si se detiene.
+                                    _cost_so_far = data.get("data") or {}
                             except json.JSONDecodeError:
                                 yield chunk
                         elif chunk.startswith("event: "):
@@ -1096,9 +1100,14 @@ def setup_chat_routes(
                     # outer finally from running and left _active_streams
                     # with a stale entry).
                     try:
-                        if full_response:
+                        # RUFFS: lo gastado hasta detenerse también cuenta en el total del chat.
+                        _stop_meta = {"stopped": True, "model": sess.model}
+                        if float(_cost_so_far.get("cost_usd") or 0) > 0:
+                            _stop_meta.update({k: v for k, v in _cost_so_far.items() if v})
+                            _stop_meta["usage_source"] = "real"
+                        if full_response or _stop_meta.get("cost_usd"):
                             logger.info("Client disconnected mid-stream for session %s, saving partial response (%d chars)", session, len(full_response))
-                            _stopped_content2, _stopped_md2 = clean_thinking_for_save(full_response, {"stopped": True, "model": sess.model})
+                            _stopped_content2, _stopped_md2 = clean_thinking_for_save(full_response or "*(Detenido)*", _stop_meta)
                             sess.add_message(ChatMessage("assistant", _stopped_content2, metadata=_stopped_md2))
                             if not incognito:
                                 session_manager.save_sessions()

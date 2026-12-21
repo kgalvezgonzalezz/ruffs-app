@@ -692,7 +692,11 @@ def _recent_context_for_retrieval(messages: List[Dict], max_user: int = 3, max_c
     return "\n".join(collected)[:max_chars]
 
 _STICKY_TOOLS: "OrderedDict[str, set]" = None  # id del chat → herramientas ofrecidas
-STICKY_TOOLS_MAX = 45          # si la unión crece más, se vuelve a la selección del mensaje
+# Tope alto a propósito: con 45, los chats con varios MCP (solo Playwright trae ~20
+# herramientas) lo pasaban siempre y la lista se reiniciaba en cada mensaje, así que el
+# proveedor nunca reutilizaba su caché entre mensajes. Las herramientas ya ofrecidas en
+# el chat se cobran a precio de caché desde el segundo mensaje: dejarlas cuesta casi nada.
+STICKY_TOOLS_MAX = 110         # si la unión crece más, se vuelve a la selección del mensaje
 STICKY_SESSIONS_MAX = 200
 
 
@@ -1627,6 +1631,20 @@ async def stream_agent_loop(
         if _bt:
             _mcp_disabled_map = dict(_mcp_disabled_map)
             _mcp_disabled_map[BROWSER_SERVER_ID] = set(_mcp_disabled_map.get(BROWSER_SERVER_ID, set())) | _bt
+    # RUFFS: integraciones apagadas solo en este chat (menú «Integraciones» de la barra).
+    if mcp_mgr and session_id:
+        try:
+            from src.chat_integrations import disabled_servers
+            _off = disabled_servers(session_id)
+            if _off:
+                _all_tools = getattr(mcp_mgr, "_tools", None) or {}
+                _mcp_disabled_map = dict(_mcp_disabled_map)
+                for _sid_off in _off:
+                    _names = {t.get("name") for t in (_all_tools.get(_sid_off) or []) if t.get("name")}
+                    if _names:
+                        _mcp_disabled_map[_sid_off] = set(_mcp_disabled_map.get(_sid_off, set())) | _names
+        except Exception as _e:
+            logger.warning("[agent] integraciones por chat: %s", _e)
     prep_timings["request_setup"] = time.time() - _t0
 
     # RAG-based tool selection: retrieve relevant tools for this query.
@@ -1710,6 +1728,12 @@ async def stream_agent_loop(
     # ofrecido en este chat y solo se suma lo nuevo (con tope).
     if _relevant_tools is not None and session_id and not relevant_tools:
         _relevant_tools = sticky_tools(session_id, _relevant_tools)
+    # Lo apagado (en este chat o en Ajustes) no se nombra en el prompt aunque la
+    # lista estable del chat lo recuerde de mensajes anteriores.
+    if _relevant_tools and _mcp_disabled_map:
+        _relevant_tools = {t for t in _relevant_tools
+                           if not (t.startswith("mcp__") and t.split("__", 2)[-1] in
+                                   _mcp_disabled_map.get(t.split("__", 2)[1] if t.count("__") >= 2 else "", set()))}
 
     prep_timings["tool_selection"] = time.time() - _t1
 
@@ -2052,6 +2076,10 @@ async def stream_agent_loop(
                             _ruffs_cost += float(u["cost"])
                         if u.get("cached_tokens"):
                             _ruffs_cached_tokens += int(u["cached_tokens"] or 0)
+                        # RUFFS: gasto acumulado hasta ahora. Si la persona detiene la
+                        # respuesta, el resumen final nunca llega y ese gasto se perdía
+                        # del total del chat (los tokens se cobran igual).
+                        yield f'data: {json.dumps({"type": "cost_progress", "data": {"cost_usd": round(_ruffs_cost, 6), "input_tokens": real_input_tokens, "output_tokens": real_output_tokens, "cached_input_tokens": _ruffs_cached_tokens}})}\n\n'
                     elif data.get("type") == "fallback":
                         # The selected model failed and another answered; surface
                         # the notice so a misconfigured provider isn't masked.

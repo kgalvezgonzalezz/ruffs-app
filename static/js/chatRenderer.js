@@ -9,6 +9,7 @@ import settingsModule from './settings.js';
 import spinnerModule from './spinner.js';
 import { bindMenuDismiss } from './escMenuStack.js';
 import { matchModelKey } from './model/matchKey.js';
+import { formatCost, costDetail } from './currency.js';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>';
 const REPORT_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>';
@@ -813,6 +814,28 @@ export function resetSessionCost(sessionId) {
   updateSessionCostUI();
 }
 
+/** RUFFS: gasto total del chat abierto = suma del costo real de cada respuesta
+ * (viene guardado en el historial). El contador del navegador solo suma lo que
+ * llegó en ESE navegador desde que se creó: con chats empezados en el celular,
+ * en otra ventana o antes de actualizar, mostraba una parte (a veces solo el
+ * último mensaje). Se usa solo si el historial no trae costos. */
+export function getChatCost() {
+  const hist = document.getElementById('chat-history');
+  let sum = 0;
+  if (hist) hist.querySelectorAll('[data-cost-usd]').forEach(el => {
+    const v = parseFloat(el.dataset.costUsd);
+    if (v > 0) sum += v;
+  });
+  return sum > 0 ? sum : getSessionCost();
+}
+
+try { window.addEventListener('ruffs:currency', () => updateSessionCostUI()); } catch (_) {}
+
+function _fmtMsgCost(c) {
+  if (c === null || c === undefined) return null;
+  return c > 0 ? formatCost(c) : '$0';
+}
+
 /** Update the persistent session-cost badge in the input bar. */
 export function updateSessionCostUI() {
   const el = document.getElementById('session-cost-display');
@@ -833,9 +856,10 @@ export function updateSessionCostUI() {
     el.style.display = 'none';
     return;
   }
-  const cost = getSessionCost();
+  const cost = getChatCost();
   if (cost > 0) {
-    el.textContent = '$' + (cost < 0.01 ? cost.toFixed(4) : cost < 1 ? cost.toFixed(3) : cost.toFixed(2));
+    el.textContent = formatCost(cost);
+    el.title = 'Gasto del chat: ' + costDetail(cost);
     el.style.display = '';
   } else {
     el.style.display = 'none';
@@ -1451,7 +1475,7 @@ export function buildImageBubble(imageUrl, prompt, model, size, quality, imageId
   if (size) parts.push(size);
   if (quality) parts.push(quality);
   const cost = getImageCost(model, quality, size);
-  if (cost !== null) parts.push('$' + (cost < 0.01 ? cost.toFixed(4) : cost.toFixed(3)));
+  if (cost !== null) parts.push(_fmtMsgCost(cost));
   metrics.textContent = parts.join(' \u00B7 ');
   footer.appendChild(metrics);
 
@@ -1882,7 +1906,7 @@ export function displayMetrics(messageElement, metrics) {
   }
 
   // Default: show tok/s if available, else fall back to other stats
-  const costStr0 = cost !== null ? `$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(3)}` : null;
+  const costStr0 = _fmtMsgCost(cost);
   const metricsLabel = tps != null && tps !== 'undefined'
     ? `${tps} tok/s`
     : costStr0
@@ -1904,7 +1928,7 @@ export function displayMetrics(messageElement, metrics) {
     e.stopPropagation();
     document.querySelectorAll('.ctx-popup').forEach(p => { if (typeof p._dismiss === 'function') p._dismiss(); else p.remove(); });
 
-    const costStr = cost !== null ? `$${cost < 0.01 ? cost.toFixed(4) : cost.toFixed(3)}` : 'n/a';
+    const costStr = _fmtMsgCost(cost) || 'n/a';
     const speedStr = tps != null && tps !== 'undefined' ? `${tps} tok/s` : 'n/a';
     const totalTok = inputTokens + outputTokens;
     const ctxColor = ctxPct >= 85 ? 'var(--red, #e06c75)' : ctxPct >= 70 ? '#ff9900' : 'var(--color-muted-alt, #6b7280)';
@@ -1917,9 +1941,9 @@ export function displayMetrics(messageElement, metrics) {
 
     // Session total cost
     let sessionCostStr = '';
-    const sc = getSessionCost();
+    const sc = getChatCost();
     if (sc > 0) {
-      sessionCostStr = `<div><span class="ctx-label">Session</span> $${sc < 0.01 ? sc.toFixed(4) : sc.toFixed(3)}</div>`;
+      sessionCostStr = `<div title="${costDetail(sc)}"><span class="ctx-label">Chat</span> ${formatCost(sc)}</div>`;
     }
 
     const popup = document.createElement('div');
@@ -2585,6 +2609,7 @@ const chatRenderer = {
   getModelCost,
   getImageCost,
   getSessionCost,
+  getChatCost,
   resetSessionCost,
   updateSessionCostUI,
   roleTimestamp,

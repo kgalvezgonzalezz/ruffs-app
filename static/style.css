@@ -3052,6 +3052,41 @@ body.bg-pattern-sparkles {
     .overflow-menu.hidden {
       display: none;
     }
+    /* RUFFS: «Integraciones ›» y su lista por chat (estilo menú de plugins) */
+    .overflow-submenu-trigger .integ-chevron { margin-left: auto; opacity: 0.6; }
+    .overflow-submenu-trigger .integ-off-count {
+      font-size: 10px; padding: 1px 6px; border-radius: 8px; white-space: nowrap;
+      background: color-mix(in srgb, var(--fg) 10%, transparent); opacity: 0.85;
+    }
+    .overflow-submenu-trigger.active-sub { background: color-mix(in srgb, var(--fg) 8%, transparent); opacity: 1; }
+    .integ-panel {
+      position: fixed; z-index: 1001; width: 280px; max-width: calc(100vw - 16px);
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .integ-panel[hidden] { display: none; }
+    .integ-head { font-size: 11px; opacity: 0.6; padding: 4px 6px 6px; }
+    .integ-search {
+      margin: 0 4px 4px; padding: 6px 8px; font: inherit; font-size: 12px; color: var(--fg);
+      background: color-mix(in srgb, var(--fg) 5%, transparent); border: 1px solid var(--border); border-radius: 6px;
+    }
+    .integ-list { max-height: 320px; overflow-y: auto; }
+    .integ-row[hidden] { display: none; }
+    .integ-letter {
+      width: 18px; height: 18px; border-radius: 4px; display: flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: 700; background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--fg);
+    }
+    .integ-row .vis-hint { font-size: 10px; opacity: 0.55; margin-left: 4px; }
+    .integ-empty { font-size: 12px; opacity: 0.65; padding: 8px 6px; line-height: 1.4; }
+    .integ-status { font-size: 11px; color: var(--red); padding: 2px 6px; }
+    .integ-manage {
+      display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 6px;
+      border: 0; border-top: 1px solid var(--border); border-radius: 0 0 6px 6px;
+      background: none; color: var(--fg); opacity: 0.8; font: inherit; font-size: 12px; cursor: pointer; text-align: left;
+    }
+    .integ-manage:hover { opacity: 1; background: color-mix(in srgb, var(--fg) 5%, transparent); }
+    .integ-manage .integ-arrow { margin-left: auto; opacity: 0.6; }
     /* Closing state: JS adds `.closing` to play the fold-in animation,
        waits for it to finish, then flips to `.hidden`. Container
        scales/translates back into the chevron while items peel off from

@@ -455,6 +455,13 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             return settings
         return scrub_settings(settings)
 
+    @router.get("/fx/usd-clp")
+    async def fx_usd_clp():
+        """RUFFS: valor del dólar en pesos chilenos (para mostrar el gasto en CLP)."""
+        import asyncio as _asyncio
+        from src.fx_rate import usd_clp
+        return await _asyncio.to_thread(usd_clp)
+
     @router.post("/settings")
     async def set_settings(request: Request):
         """Admin only: update app settings."""

@@ -27,6 +27,8 @@ import calendarModule from './js/calendar.js';
 import notesModule from './js/notes.js';
 import adminModule from './js/admin.js';
 import settingsModule from './js/settings.js';
+import currencyModule from './js/currency.js';
+import { initChatIntegrations } from './js/chatIntegrations.js';
 // Eagerly bind unified minimize/restore behavior across all tool modals.
 import './js/modalManager.js';
 // Desktop window tiling — drag a modal near an edge/corner to snap.
@@ -1940,10 +1942,12 @@ function initializeEventListeners() {
     // Close menu when clicking any item inside it. preventDefault on pointerdown
     // so tapping an item (e.g. Attach files) doesn't steal focus from the message
     // box — keeps the mobile keyboard up.
-    menu.querySelectorAll('.overflow-menu-item').forEach(item => {
+    menu.querySelectorAll('.overflow-menu-item:not(.overflow-submenu-trigger)').forEach(item => {
       item.addEventListener('pointerdown', (e) => { e.preventDefault(); });
       item.addEventListener('click', () => closeOverflowMenu());
     });
+    // RUFFS: «Integraciones ›» abre su lista en vez de cerrar el menú.
+    try { initChatIntegrations(); } catch (e) { console.warn('integraciones por chat', e); }
     document.addEventListener('click', (e) => {
       if (!menu.contains(e.target) && e.target !== plusBtn) closeOverflowMenu();
     });
@@ -4168,6 +4172,8 @@ function startOdysseusApp() {
       const eff = s.stt_enabled === false ? 'disabled' : (s.stt_provider || 'disabled');
       try { localStorage.setItem('sttProvider', eff); } catch (_) {}
       voiceRecorderModule._sttProvider = eff;
+      // RUFFS: moneda en que se ve el gasto de los chats (CLP por defecto)
+      try { currencyModule.setCurrency(s.cost_currency || 'CLP'); } catch (_) {}
       // RUFFS: preferencias de voz y palabra de activación desde el arranque
       voiceRecorderModule.configure({
         autoSend: s.stt_auto_send !== false,

@@ -218,7 +218,7 @@ def trim_for_context(messages: List[Dict], context_length: int, reserve_tokens: 
                 result.append(msg)
             else:
                 break
-        return _sanitize_tool_messages(result + protected_msgs + convo_msgs)
+        return _sanitize_tool_messages(_with_protected(result, protected_msgs, convo_msgs, messages))
 
     # Still too big — truncate the first system message (but keep more than 500 chars)
     if essential_system:
@@ -227,7 +227,7 @@ def trim_for_context(messages: List[Dict], context_length: int, reserve_tokens: 
             essential_system[0] = {"role": "system", "content": sys_text[:2000] + "\n[System prompt truncated for context limits]"}
             trimmed = essential_system + convo_msgs
             if estimate_tokens(trimmed) <= budget:
-                return _sanitize_tool_messages(essential_system + protected_msgs + convo_msgs)
+                return _sanitize_tool_messages(_with_protected(essential_system, protected_msgs, convo_msgs, messages))
 
     # Still too big — drop older conversation turns BUT always keep the current
     # user turn. If a pasted message alone exceeds the model context, truncate
@@ -240,13 +240,10 @@ def trim_for_context(messages: List[Dict], context_length: int, reserve_tokens: 
     if len(prior_convo) >= PROTECT_RECENT:
         old_msgs = prior_convo[:-(PROTECT_RECENT - 1)]
         recent_msgs = prior_convo[-(PROTECT_RECENT - 1):] + current_msg
-        while old_msgs and estimate_tokens(essential_system + old_msgs + recent_msgs) > budget:
-            old_msgs.pop(0)
+        old_msgs = _drop_oldest_in_blocks(old_msgs, lambda rest: essential_system + rest + recent_msgs, budget)
         convo_msgs = old_msgs + recent_msgs
     else:
-        convo_msgs = prior_convo + current_msg
-        while prior_convo and estimate_tokens(essential_system + prior_convo + current_msg) > budget:
-            prior_convo.pop(0)
+        prior_convo = _drop_oldest_in_blocks(prior_convo, lambda rest: essential_system + rest + current_msg, budget)
         convo_msgs = prior_convo + current_msg
 
     # If the current message itself is too large, shrink only that message.
@@ -255,9 +252,46 @@ def trim_for_context(messages: List[Dict], context_length: int, reserve_tokens: 
         available_for_current = max(64, budget - estimate_tokens(prefix))
         convo_msgs[-1] = _truncate_message_to_token_budget(convo_msgs[-1], available_for_current)
 
-    result = _sanitize_tool_messages(essential_system + protected_msgs + convo_msgs)
+    result = _sanitize_tool_messages(_with_protected(essential_system, protected_msgs, convo_msgs, messages))
     logger.info(f"Trimmed to {estimate_tokens(result)} tokens ({len(result)} messages)")
     return result
+
+
+# RUFFS: el recorte cuida la caché del proveedor (cobra mucho menos lo que ya vio al
+# COMIENZO del pedido, pero solo hasta la primera diferencia).
+TRIM_BLOCK = 12   # mensajes viejos que se quitan de una vez
+
+
+def _drop_oldest_in_blocks(old: List[Dict], build, budget: int) -> List[Dict]:
+    """Quita los mensajes más viejos en bloques de TRIM_BLOCK. Quitándolos de a uno, el
+    comienzo del historial cambiaba en CADA mensaje nuevo y nada se servía desde la caché;
+    en bloques, el corte queda fijo varios mensajes seguidos."""
+    if estimate_tokens(build(old)) <= budget:
+        return old
+    n = 0
+    while n < len(old) and estimate_tokens(build(old[n:])) > budget:
+        n += 1
+    n = min(len(old), -(-n // TRIM_BLOCK) * TRIM_BLOCK)
+    return old[n:]
+
+
+def _with_protected(head: List[Dict], protected: List[Dict], convo: List[Dict], original: List[Dict]) -> List[Dict]:
+    """Devuelve los mensajes protegidos (hora, documento abierto) a su lugar: los que
+    iban junto al último mensaje de la persona siguen ahí. Antes subían al comienzo y,
+    como la hora cambia cada minuto, todo el historial se cobraba completo."""
+    if not protected:
+        return head + convo
+    first_convo = next((i for i, m in enumerate(original) if not m.get("_protected") and m.get("role") != "system"), None)
+    top, near_end = [], []
+    for m in protected:
+        pos = next((i for i, o in enumerate(original) if o is m), 0)
+        (near_end if first_convo is not None and pos > first_convo else top).append(m)
+    if not near_end:
+        return head + top + convo
+    last_user = next((i for i in range(len(convo) - 1, -1, -1) if convo[i].get("role") == "user"), None)
+    if last_user is None:
+        return head + top + convo + near_end
+    return head + top + convo[:last_user] + near_end + convo[last_user:]
 
 
 async def maybe_compact(

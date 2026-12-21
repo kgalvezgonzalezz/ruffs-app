@@ -58,6 +58,8 @@ DEFAULT_SETTINGS = {
     "tts_user_name": "",
     # RUFFS: decir la palabra clave mientras RUFFS habla lo interrumpe (modo conversación).
     "tts_barge_in": True,
+    # RUFFS: moneda en que se muestra el gasto de los chats: "CLP" o "USD"
+    "cost_currency": "CLP",
     # RUFFS: qué lee la lectura automática al terminar la respuesta:
     # "smart" = la respuesta si suena natural, si no un resumen hablado;
     # "summary" = siempre un resumen; "full" = la respuesta completa.
