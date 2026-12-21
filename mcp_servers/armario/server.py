@@ -61,8 +61,9 @@ def _resumen_prenda(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _url_app() -> str:
-    puerto = os.environ.get("RUFFS_SERVER_PORT") or os.environ.get("APP_PORT") or "7100"
-    return "http://127.0.0.1:%s/armario" % puerto
+    """Enlace relativo: abre el armario en el mismo RUFFS desde el PC, otro equipo o la app Android
+    (127.0.0.1 en el teléfono sería el propio teléfono)."""
+    return "/armario"
 
 
 @mcp.tool()
@@ -203,8 +204,10 @@ def estilista(estilista_id: str = "") -> str:
 
 @mcp.tool()
 def abrir_armario() -> str:
-    """Enlace a la app del closet virtual, donde el usuario ve su avatar y le pone las prendas en 2D."""
-    return "Closet virtual: %s" % _url_app()
+    """Enlace a la app del closet virtual, donde el usuario ve su avatar y le pone las prendas en 2D.
+    Muéstralo como enlace Markdown tal cual: [Abrir el armario](/armario)."""
+    return ("Closet virtual: [Abrir el armario](%s). También está en la barra lateral de RUFFS, «Armario»."
+            % _url_app())
 
 
 if __name__ == "__main__":

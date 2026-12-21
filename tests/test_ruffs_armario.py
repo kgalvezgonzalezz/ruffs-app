@@ -330,3 +330,28 @@ def test_polera_por_dentro_o_por_fuera(A, monkeypatch):
     assert est.por_dentro_de("OUTFIT: %s | por fuera" % camisa["id"]) is False
     assert est.por_dentro_de("OUTFIT: %s" % camisa["id"]) is None
     assert est.por_dentro_de("Va por dentro, pero sin outfit.") is None
+
+
+def test_armario_en_android(A):
+    """La app Android carga RUFFS en un WebView sin barra de direcciones: al armario se llega desde la
+    barra lateral o con un enlace relativo; las fotos del teléfono se achican antes de subir y el
+    diseño cabe en una pantalla de 375 px."""
+    store, tryon, _ = A
+    sys.modules.pop("mcp_servers.armario.server", None)
+    srv = importlib.import_module("mcp_servers.armario.server")
+    assert srv._url_app() == "/armario" and "127.0.0.1" not in srv.abrir_armario()
+    assert "](/armario)" in srv.abrir_armario()
+    heic = b"\x00\x00\x00\x18ftypheic" + b"\x00" * 64
+    if not store._heic_soportado():
+        with pytest.raises(ValueError, match="HEIC"):
+            store.guardar_prenda(heic, "Polera", "polera")
+    indice = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'id="sidebar-armario-btn" href="/armario"' in indice
+    js = (ROOT / "static" / "js" / "armario.js").read_text(encoding="utf-8")
+    assert "createImageBitmap(archivo, { imageOrientation: 'from-image' })" in js and "LADO_MAX = 1600" in js
+    assert "x.upload.onprogress" in js and "Subiendo…" in js
+    css = (ROOT / "static" / "css" / "armario.css").read_text(encoding="utf-8")
+    final = css[css.index("Teléfono y tablet"):]          # al final, para mandar sobre lo de arriba
+    assert ".rejilla { flex: none; max-height: none; overflow: visible" in final
+    assert "@media (max-width: 560px)" in final and ".barra-acciones .boton" in final
+    assert "grid-template-columns: minmax(0, 1fr)" in css and "repeat(2, minmax(0, 1fr))" in css

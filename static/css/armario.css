@@ -287,16 +287,17 @@ img { -webkit-user-drag: none; user-select: none; }
 .modal { border: 0; padding: 0; background: transparent; color: var(--fg); max-width: min(520px, 94vw); width: 100%; }
 .modal::backdrop { background: rgba(8, 6, 12, .55); backdrop-filter: blur(6px); animation: fundido .3s; }
 .modal[open] .modal-caja { animation: modal-entra .45s var(--resorte); }
-.modal-caja { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-lg); padding: 22px; box-shadow: var(--sombra); display: grid; gap: 14px; }
+.modal-caja { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-lg); padding: 22px; box-shadow: var(--sombra); display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .modal-caja.chica { max-width: 400px; margin: auto; }
 .modal h2 { margin: 0; font: 600 20px var(--display); }
 .modal p { margin: 0; color: var(--muted); }
 .modal label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .modal input:not([type=file]), .modal select {
-  border: 1px solid var(--line-2); background: var(--bg); border-radius: var(--r-sm); padding: 9px 11px; color: var(--fg); font-weight: 500;
+  width: 100%; min-width: 0; border: 1px solid var(--line-2); background: var(--bg); border-radius: var(--r-sm); padding: 9px 11px; color: var(--fg); font-weight: 500;
 }
 .modal input:focus, .modal select:focus { outline: 2px solid color-mix(in srgb, var(--acento) 60%, transparent); outline-offset: 0; }
-.campos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.campos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.campos label { min-width: 0; }
 .campos label:first-child { grid-column: 1 / -1; }
 .zona {
   position: relative; display: grid !important; place-items: center; min-height: 190px; border-radius: var(--r-md);
@@ -404,4 +405,22 @@ img { -webkit-user-drag: none; user-select: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* ── Teléfono y tablet (también la app de RUFFS para Android). Al final: manda sobre lo de arriba ── */
+/* una columna (tablet, teléfono): la página se desplaza entera; el closet no queda en una franja con su propio scroll */
+@media (max-width: 860px) {
+  .escena { grid-template-columns: 1fr; grid-auto-rows: auto; flex: none; }
+  .closet { min-height: auto; }
+  .rejilla { flex: none; max-height: none; overflow: visible; min-height: 0; }
+}
+/* teléfono (también la app de RUFFS para Android): que el encabezado quepa entero */
+@media (max-width: 560px) {
+  .barra { padding: 10px 12px; gap: 8px; }
+  .marca > span:not(.marca-icono) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: inset(50%); }
+  .barra-acciones { gap: 6px; min-width: 0; }
+  .barra-acciones .boton { padding: 8px 12px; font-size: 14px; }
+}
+@media (max-width: 380px) {
+  .barra-acciones .boton { padding: 7px 10px; font-size: 13px; gap: 4px; }
 }

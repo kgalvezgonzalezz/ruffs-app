@@ -622,12 +622,67 @@
   }
   $('#sel-categoria').addEventListener('change', mostrarLado);
 
+  // Fotos del teléfono: 12–200 MP y varios MB. Se achican aquí (el servidor guarda 1600 px igual),
+  // respetando la orientación de la cámara, y así suben rápido y no pasan del límite de 15 MB.
+  const LADO_MAX = 1600;
+  async function prepararFoto(archivo) {
+    if (!archivo || !/^image\//.test(archivo.type || 'image/')) return archivo;
+    let bmp;
+    try { bmp = await createImageBitmap(archivo, { imageOrientation: 'from-image' }); }
+    catch (_) { return archivo; }                       // HEIC u otro formato que el navegador no abre: lo ve el servidor
+    try {
+      const esc = Math.min(1, LADO_MAX / Math.max(bmp.width, bmp.height));
+      if (esc === 1 && archivo.size <= 2.5 * 1024 * 1024) return archivo;
+      const lienzo = document.createElement('canvas');
+      lienzo.width = Math.round(bmp.width * esc); lienzo.height = Math.round(bmp.height * esc);
+      lienzo.getContext('2d').drawImage(bmp, 0, 0, lienzo.width, lienzo.height);
+      const conAlfa = /png|webp/.test(archivo.type);   // una prenda ya recortada conserva su transparencia
+      const tipo = conAlfa ? 'image/png' : 'image/jpeg';
+      const blob = await new Promise(res => lienzo.toBlob(res, tipo, 0.92));
+      if (!blob || blob.size >= archivo.size) return archivo;
+      const nombre = archivo.name.replace(/\.[^.]+$/, '') + (conAlfa ? '.png' : '.jpg');
+      return new File([blob], nombre, { type: tipo });
+    } finally { bmp.close && bmp.close(); }
+  }
+
+  function subir(ruta, datos, alAvanzar) {
+    return new Promise((ok, mal) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', API + ruta);
+      x.withCredentials = true;
+      x.responseType = 'json';
+      x.upload.onprogress = e => { if (e.lengthComputable) alAvanzar(e.loaded / e.total); };
+      x.upload.onload = () => alAvanzar(1);
+      x.onerror = () => mal(new Error('Sin conexión con RUFFS. Revisa la red y vuelve a intentarlo.'));
+      x.ontimeout = () => mal(new Error('La subida tardó demasiado. Prueba con otra red.'));
+      x.onload = () => {
+        if (x.status === 401) { location.href = '/login?next=/armario'; mal(new Error('Sesión cerrada')); return; }
+        const datosR = x.response;
+        if (x.status < 200 || x.status >= 300) {
+          let msg = datosR && (datosR.detail || datosR.error);
+          if (Array.isArray(msg)) msg = msg.map(d => d.msg || JSON.stringify(d)).join('; ');
+          mal(new Error(msg || `Error ${x.status}`));
+          return;
+        }
+        ok(datosR);
+      };
+      x.timeout = 10 * 60 * 1000;
+      x.send(datos);
+    });
+  }
+
   async function enviar(form, boton, ruta, textoTrabajando) {
     const original = boton.textContent;
     boton.disabled = true;
-    boton.textContent = textoTrabajando;
-    try { return await api(ruta, { method: 'POST', body: new FormData(form) }); }
-    finally { boton.disabled = false; boton.textContent = original; }
+    boton.textContent = 'Preparando la foto…';
+    try {
+      const datos = new FormData(form);
+      const archivo = datos.get('archivo');
+      if (archivo && archivo.size) datos.set('archivo', await prepararFoto(archivo));
+      return await subir(ruta, datos, f => {
+        boton.textContent = f < 1 ? `Subiendo… ${Math.round(f * 100)} %` : textoTrabajando;
+      });
+    } finally { boton.disabled = false; boton.textContent = original; }
   }
 
   $('#form-prenda').addEventListener('submit', async e => {

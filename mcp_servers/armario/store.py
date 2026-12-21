@@ -184,9 +184,16 @@ def normalizar_lado(categoria: str, lado: str = "") -> str:
     return defecto
 
 
+def _es_heic(datos: bytes) -> bool:
+    return datos[4:8] == b"ftyp" and datos[8:12] in (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1")
+
+
 def _abrir_imagen(datos: bytes) -> Image.Image:
     if len(datos) > MAX_BYTES:
         raise ValueError("La imagen pesa más de 15 MB.")
+    if _es_heic(datos) and not _heic_soportado():
+        raise ValueError("La foto está en formato HEIC/HEIF, que RUFFS no abre. En la cámara del teléfono "
+                         "elige JPEG («Más compatible»), o compártela o expórtala como JPG.")
     try:
         im = Image.open(io.BytesIO(datos))
         im.load()
@@ -266,6 +273,15 @@ def quitar_fondo(im: Image.Image, ajustar: bool = True, lado: int = MAX_LADO_REC
     except Exception as e:  # noqa: BLE001
         _REMBG["error"] = "%s: %s" % (type(e).__name__, e)
         return None
+
+
+def _heic_soportado() -> bool:
+    try:
+        from pillow_heif import register_heif_opener  # opcional
+    except ImportError:
+        return False
+    register_heif_opener()
+    return True
 
 
 def _huella(datos: bytes) -> str:
