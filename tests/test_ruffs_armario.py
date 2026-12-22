@@ -255,6 +255,14 @@ def test_estilistas_y_outfit(A):
     _, ids = est.separar_outfit("OUTFIT: %s, %s" % (corbata["id"], chino["id"]), prendas)
     assert ids == [chino["id"]]                                        # corbata sin camisa: fuera
     assert est.separar_outfit("Solo un consejo.", prendas) == ("Solo un consejo.", [])
+    # El estilista decide cuántas piezas: sin un tope fijo, hasta una por cada uno de los 16 casilleros
+    assert "17 casilleros" in sistema and "por llenar casilleros" in sistema
+    extra = [store.guardar_prenda(_png((10 * i, 90, 60)), n, c)["id"] for i, (n, c) in enumerate(
+        [("Blazer", "abrigo"), ("Mocasines", "calzado"), ("Cinturón café", "cinturon"), ("Reloj", "reloj"),
+         ("Lentes", "lentes"), ("Bufanda", "bufanda"), ("Gorro", "sombrero")])]
+    prendas = store.listar_prendas()
+    _, ids = est.separar_outfit("OUTFIT: " + ", ".join([camisa["id"], chino["id"], corbata["id"], *extra]), prendas)
+    assert ids == [camisa["id"], chino["id"], corbata["id"], *extra]   # 10 piezas, todas se ponen
     with pytest.raises(KeyError):
         est.obtener("nadie")
 
@@ -277,7 +285,8 @@ def test_api_chat_estilista(A, monkeypatch):
     monkeypatch.setattr(lc, "llm_call_async", falso_llm)
     req = rutas.Chat(estilista="formal", mensajes=[{"rol": "usuario", "texto": "¿Qué me pongo?"}])
     r = asyncio.run(rutas.conversar("usuario", req))
-    assert r == {"texto": "Ponte la camisa blanca.", "outfit": [camisa["id"]], "por_dentro": None, "modelo": "modelo-x"}
+    assert r == {"texto": "Ponte la camisa blanca.", "outfit": [camisa["id"]], "por_dentro": None, "abrochado": None,
+                 "modelo": "modelo-x"}
     assert "Alejandro" in visto["msgs"][0]["content"] and visto["msgs"][-1]["content"] == "¿Qué me pongo?"
     from fastapi import HTTPException
     with pytest.raises(HTTPException):
@@ -308,6 +317,55 @@ def test_api_chat_estilista(A, monkeypatch):
     with pytest.raises(HTTPException) as e:
         asyncio.run(rutas.conversar("usuario", req))
     assert "vacío" in e.value.detail
+
+
+def test_siempre_considerar(A, monkeypatch):
+    """«Siempre considerar»: lo marcado (p. ej. el reloj) llega a todos los estilistas y, si el modelo se
+    olvida, se agrega al outfit propuesto; la nota también viaja en sus instrucciones."""
+    import asyncio
+    store, _, _ = A
+    from mcp_servers.armario import estilistas as est
+    assert store.preferencias_estilistas() == {"siempre": [], "nota": ""}
+    assert store.estado()["preferencias"] == {"siempre": [], "nota": ""}
+    with pytest.raises(ValueError):
+        store.poner_preferencias_estilistas(["inventado"])
+    camisa = store.guardar_prenda(_png(), "Camisa blanca", "camisa")
+    chino = store.guardar_prenda(_png((200, 180, 140)), "Chino beige", "pantalón")
+    reloj = store.guardar_prenda(_png((90, 60, 30)), "Reloj café", "reloj")
+    reloj2 = store.guardar_prenda(_png((190, 190, 190)), "Reloj plateado", "reloj")
+    pref = store.poner_preferencias_estilistas(["reloj", "lentes", "reloj"], "  Prefiero   colores sobrios ")
+    assert pref == {"siempre": ["reloj", "lentes"], "nota": "Prefiero colores sobrios"}
+    assert store.poner_preferencias_estilistas(nota="x" * 900)["siempre"] == ["reloj", "lentes"]   # solo cambia la nota
+    assert len(store.preferencias_estilistas()["nota"]) == store.NOTA_MAX
+    store.poner_preferencias_estilistas(nota="Prefiero colores sobrios")
+    prendas = store.listar_prendas()
+    sistema = est.instrucciones("formal", prendas, [], True, store.preferencias_estilistas())
+    assert "SIEMPRE una pieza de: reloj" in sistema and "lentes, pero aún no tiene" in sistema
+    assert "Prefiero colores sobrios" in sistema
+    assert "SIEMPRE CONSIDERES" not in est.instrucciones("formal", prendas, [], True)
+    # el modelo se olvidó del reloj: va el que lleva puesto (o el primero del closet)
+    _, ids = est.separar_outfit("OUTFIT: %s, %s" % (camisa["id"], chino["id"]), prendas, ["reloj"], [reloj2["id"]])
+    assert ids == [camisa["id"], chino["id"], reloj2["id"]]
+    _, ids = est.separar_outfit("OUTFIT: %s, %s" % (camisa["id"], reloj["id"]), prendas, ["reloj"])
+    assert ids == [camisa["id"], reloj["id"]]                         # ya lo puso: no se duplica
+    assert est.separar_outfit("Solo un consejo.", prendas, ["reloj"]) == ("Solo un consejo.", [])
+
+    sys.modules.pop("routes.armario_routes", None)
+    rutas = importlib.import_module("routes.armario_routes")
+    visto = {}
+
+    async def falso_llm(url, model, messages, **kw):
+        visto["sistema"] = messages[0]["content"]
+        return "Camisa con chino.\nOUTFIT: %s, %s" % (camisa["id"], chino["id"])
+
+    import src.endpoint_resolver as er
+    import src.llm_core as lc
+    monkeypatch.setattr(er, "resolve_endpoint", lambda *a, **k: ("http://x/v1/chat/completions", "modelo-x", {}))
+    monkeypatch.setattr(lc, "llm_call_async", falso_llm)
+    r = asyncio.run(rutas.conversar("usuario", rutas.Chat(estilista="casual_hombre", puestas=[],
+                                                           mensajes=[{"rol": "usuario", "texto": "¿Qué me pongo?"}])))
+    assert "SIEMPRE una pieza de: reloj" in visto["sistema"]
+    assert r["outfit"] == [camisa["id"], chino["id"], reloj["id"]] or r["outfit"] == [camisa["id"], chino["id"], reloj2["id"]]
 
 
 def test_polera_por_dentro_o_por_fuera(A, monkeypatch):
@@ -441,6 +499,134 @@ def test_cuenta_hugging_face_desde_ruffs(A, monkeypatch):
     assert 'id="set-hf-card"' in (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 
 
+def test_sandalias_traje_y_camisa(A, monkeypatch):
+    """Sandalias (tipo de calzado), traje por pieza (saco y pantalón de traje) o en conjunto (su propio
+    casillero, reemplaza chaqueta y pantalón), y la camisa: abierta o cerrada, o abierta encima de una polera."""
+    store, _, _ = A
+    from mcp_servers.armario import estilistas as est, generador as gen
+    g = lambda nombre, cat, **k: store.guardar_prenda(_png(), nombre, cat, **k)
+    chalas = g("Chalas de cuero", "calzado")
+    sand = g("", "sandalias")
+    zap = g("Zapatillas blancas", "calzado")
+    assert (chalas["tipo"], sand["tipo"], zap["tipo"]) == ("sandalias", "sandalias", "zapatos")
+    assert sand["categoria"] == "calzado" and sand["nombre"] == "Sandalias"
+    traje = g("Traje gris", "traje")
+    terno = g("Terno azul", "terno")
+    saco = g("Saco de traje gris", "saco")
+    blazer = g("Blazer azul", "abrigo")
+    pant = g("Pantalón de traje gris", "inferior")
+    parka = g("Parka negra", "abrigo")
+    assert traje["categoria"] == terno["categoria"] == "traje" and traje["grupo"] == "trajes"
+    assert (saco["categoria"], saco["tipo"], blazer["tipo"], parka["tipo"]) == ("abrigo", "saco", "saco", "chaqueta")
+    assert (pant["categoria"], pant["tipo"]) == ("inferior", "pantalon_traje") and store.es_largo(pant)
+    camisa = g("Camisa de lino", "superior")
+    camisa2 = g("Prenda", "camisa")
+    polera = g("Polera blanca", "superior")
+    polera2 = g("Polera negra", "polera")
+    assert (camisa["tipo"], camisa2["tipo"], polera["tipo"]) == ("camisa", "camisa", "polera")
+    assert store.actualizar_prenda(polera2["id"], tipo="camisa")["nombre_categoria"] == "Camisa casual"
+    formal = g("Camisa de vestir blanca", "superior")
+    assert formal["tipo"] == "camisa_formal" and formal["nombre_categoria"] == "Camisa formal / de vestir"
+    assert store.que_se_abrocha([formal, pant]) == "camisa"               # también se abre o se cierra
+    assert store.sobrecamisa([polera, formal, camisa])["id"] == camisa["id"]   # encima va la casual
+    store.actualizar_prenda(polera2["id"], tipo="polera")
+    e = store.estado()
+    assert e["tipos"]["calzado"]["sandalias"]["nombre"] == "Sandalias" and e["excluye"]["traje"] == ["abrigo", "inferior", "vestido"]
+    # el tipo de siempre no cambia las claves de caché viejas
+    assert store.tipo_clave(polera) == "" and store.tipo_clave(camisa) == "camisa" and store.tipo_clave(pant) == "pantalon_traje"
+    # qué se abrocha
+    assert store.que_se_abrocha([camisa, pant]) == "camisa"
+    assert store.que_se_abrocha([polera, camisa, pant]) == ""              # la camisa encima va abierta
+    assert store.sobrecamisa([polera, camisa])["id"] == camisa["id"] and store.sobrecamisa([camisa]) is None
+    assert store.que_se_abrocha([camisa, traje]) == store.que_se_abrocha([polera, parka]) == "chaqueta"
+    assert store.puede_ir_por_dentro([camisa, traje]) and store.puede_abrochar([camisa])
+    # la vista realista lo pide así
+    txt = gen.instrucciones([polera, camisa, pant, sand], False, None, gen.POSES[0])
+    assert "overshirt over the other top" in txt and "one sandal on each foot" in txt and "suit trousers" in txt
+    assert "shirt is worn open" in gen.instrucciones([camisa, pant], False, False, gen.POSES[0])
+    assert "buttoned up" in gen.instrucciones([camisa, pant], False, True, gen.POSES[0])
+    assert "matching suit" in gen.instrucciones([camisa, traje], True, True, gen.POSES[0])
+    # los estilistas
+    prendas = store.listar_prendas()
+    sistema = est.instrucciones("casual_hombre", prendas, [], True)
+    assert "SOBRECAMISA" in sistema and "superior (camisa)" in sistema and "calzado (sandalias)" in sistema
+    _, ids = est.separar_outfit("OUTFIT: %s, %s, %s" % (polera["id"], camisa["id"], pant["id"]), prendas)
+    assert ids == [polera["id"], camisa["id"], pant["id"]]                # camisa abierta sobre la polera
+    _, ids = est.separar_outfit("OUTFIT: %s, %s" % (polera["id"], polera2["id"]), prendas)
+    assert ids == [polera["id"]]                                       # dos poleras: no
+    _, ids = est.separar_outfit("OUTFIT: %s, %s" % (polera["id"], formal["id"]), store.listar_prendas())
+    assert ids == [polera["id"]]                                       # la camisa formal no va abierta encima
+    assert "camisa_formal" in sistema and "CASUAL" in sistema
+    _, ids = est.separar_outfit("OUTFIT: %s, %s, %s" % (polera["id"], camisa["id"], parka["id"]), prendas)
+    assert ids == [polera["id"], camisa["id"]]                         # la sobrecamisa ocupa el lugar de la chaqueta
+    _, ids = est.separar_outfit("OUTFIT: %s, %s, %s, %s" % (camisa["id"], traje["id"], pant["id"], saco["id"]), prendas)
+    assert ids == [camisa["id"], traje["id"]]                          # el traje reemplaza pantalón y chaqueta
+    assert est.abrochado_de("x\nOUTFIT: a, b | por fuera | camisa abierta") is False
+    assert est.abrochado_de("x\nOUTFIT: a, b | abrochada") is True and est.abrochado_de("OUTFIT: a | por dentro") is None
+    html = (ROOT / "static" / "armario.html").read_text(encoding="utf-8")
+    js = (ROOT / "static" / "js" / "armario.js").read_text(encoding="utf-8")
+    css = (ROOT / "static" / "css" / "armario.css").read_text(encoding="utf-8")
+    assert "['traje', '🤵']" in js and "'conjunto-cinta'" in js and "casillerosDe" in js and "Abierta, encima de" in js
+    assert "esCamisaCasual(p) && debajo" in js and "'camisa_formal'" in js
+    assert ".tarjeta.conjunto" in css and 'data-chaqueta="cerrada"' in html
+
+
+def test_precio_en_la_lista_de_deseos(A):
+    """Las prendas de la lista de deseos pueden llevar precio (opcional) en CLP o USD: se ve en la tarjeta,
+    se suma en «Comprar todo» y los estilistas lo consideran al aconsejar qué comprar."""
+    store, _, _ = A
+    from mcp_servers.armario import estilistas as est
+    assert store.normalizar_precio("$29.990", "CLP") == 29990 and store.normalizar_precio("45,5", "USD") == 45.5
+    assert store.normalizar_precio("1,234.50", "USD") == 1234.5 and store.normalizar_precio("", "CLP") is None
+    assert store.normalizar_precio(0, "USD") is None
+    with pytest.raises(ValueError):
+        store.normalizar_precio("caro", "CLP")
+    with pytest.raises(ValueError):
+        store.normalizar_moneda("EUR")
+    zap = store.guardar_prenda(_png(), "Zapatillas nuevas", "zapatos", deseo=True, precio="59.990", moneda="clp")
+    assert (zap["precio"], zap["moneda"]) == (59990, "CLP")
+    chaq = store.guardar_prenda(_png(), "Chaqueta de lino", "chaqueta", deseo=True, precio="85", moneda="USD")
+    assert (chaq["precio"], chaq["moneda"]) == (85, "USD")
+    sin = store.guardar_prenda(_png(), "Polera", "polera", deseo=True)
+    assert sin["precio"] is None and sin["moneda"] == ""
+    # cambiar y quitar el precio
+    assert store.actualizar_prenda(sin["id"], precio="12.500")["precio"] == 12500
+    assert store.actualizar_prenda(sin["id"], moneda="USD")["moneda"] == "USD"      # solo la moneda
+    assert store.actualizar_prenda(sin["id"], precio=0)["precio"] is None
+    sistema = est.instrucciones("casual_hombre", store.listar_prendas(), [], True)
+    assert "precio $59.990 CLP" in sistema and "precio US$85" in sistema and "presupuesto" in sistema
+    html = (ROOT / "static" / "armario.html").read_text(encoding="utf-8")
+    js = (ROOT / "static" / "js" / "armario.js").read_text(encoding="utf-8")
+    assert 'id="modal-precio"' in html and 'id="deseos-total"' in html and 'name="precio"' in html
+    assert "function pintarTotalDeseos" in js and "Ponerle precio" in js and "'tarjeta-precio'" in js
+
+
+def test_tonos_medidos_de_la_foto(A):
+    """Los tonos reales de cada prenda se miden de su recorte (sin fondo, en el equipo) y van a los
+    estilistas con la parte que ocupa cada uno; las prendas guardadas antes se miden la primera vez."""
+    store, _, _ = A
+    from mcp_servers.armario import estilistas as est
+    im = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    for x in range(10, 90):
+        for y in range(10, 90):
+            im.putpixel((x, y), (25, 35, 70, 255) if y < 66 else (245, 245, 242, 255))   # azul marino con franja blanca
+    buf = io.BytesIO(); im.save(buf, "PNG")
+    p = store.guardar_prenda(buf.getvalue(), "Polera rayada", "polera", color="azul")
+    tonos = p["paleta"]
+    assert [t["nombre"] for t in tonos] == ["azul marino", "blanco"] and 65 <= tonos[0]["pct"] <= 75
+    assert tonos[0]["hex"].startswith("#") and sum(t["pct"] for t in tonos) >= 95
+    assert store.nombre_color((119, 114, 88)) in ("caqui", "verde militar")       # un verde apagado no es «gris»
+    assert store.nombre_color((63, 31, 36)) == "vino"
+    # una prenda de antes, sin tonos: se miden al listar
+    with store._conn() as c:
+        c.execute("UPDATE prendas SET paleta = '' WHERE id = ?", (p["id"],))
+    assert store.listar_prendas()[0]["paleta"] == tonos
+    linea = est.instrucciones("casual_hombre", store.listar_prendas(), [], True)
+    assert "tonos: azul marino" in linea and "blanco" in linea and "COLORES:" in linea
+    lisa = store.guardar_prenda(_png((20, 20, 22), alpha=True), "Polera negra", "polera")
+    assert [t["nombre"] for t in lisa["paleta"]] == ["negro"]
+
+
 def test_pantalon_bermuda_falda_y_calza(A, monkeypatch):
     """«Parte de abajo» se divide en pantalón, bermuda/short, falda y calza. Los largos (pantalón, calza)
     los termina FLUX.1 Kontext con la prenda de referencia, porque Leffa los deja a la altura de la rodilla."""
@@ -457,7 +643,7 @@ def test_pantalon_bermuda_falda_y_calza(A, monkeypatch):
     sin_nombre = store.guardar_prenda(_png(), "", "calza")
     assert sin_nombre["nombre"] == "Calza / leggings" and sin_nombre["nombre_categoria"] == "Calza / leggings"
     polera = store.guardar_prenda(_png(), "Polera", "polera")
-    assert polera["tipo"] == "" and polera["nombre_categoria"] == "Polera / camisa"
+    assert polera["tipo"] == "polera" and polera["nombre_categoria"] == "Polera / top"
     # bases de antes: sin tipo guardado, se adivina por el nombre
     vieja = store.guardar_prenda(_png(), "Bermuda vieja", "inferior")
     with store._conn() as c:
@@ -468,7 +654,8 @@ def test_pantalon_bermuda_falda_y_calza(A, monkeypatch):
     assert store.actualizar_prenda(pant["id"], tipo="bermuda")["tipo"] == "bermuda"
     assert store.actualizar_prenda(pant["id"], categoria="calza")["tipo"] == "calza"
     assert store.actualizar_prenda(pant["id"], tipo="pantalon")["tipo"] == "pantalon"
-    assert store.actualizar_prenda(polera["id"], tipo="falda")["tipo"] == ""
+    with pytest.raises(ValueError):                                  # una falda no es un tipo de polera
+        store.actualizar_prenda(polera["id"], tipo="falda")
     with pytest.raises(ValueError):
         store.actualizar_prenda(pant["id"], tipo="capa")
     assert store.estado()["tipos_abajo"]["pantalon"]["largo"] is True

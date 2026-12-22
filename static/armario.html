@@ -126,6 +126,7 @@
           <h2>Mi lista de deseos <span class="contador" id="contador-deseos">0</span></h2>
           <button class="boton fantasma chico" type="button" id="btn-deseo">＋ Agregar</button>
         </div>
+        <p class="deseos-total" id="deseos-total" hidden></p>
         <p class="deseos-nota" id="deseos-nota">Ropa que aún no tienes: pruébatela antes de comprarla. Mantén apretada una prenda para pasarla a tu armario o eliminarla.</p>
         <div class="rejilla-deseos" id="rejilla-deseos"></div>
       </div>
@@ -150,6 +151,17 @@
       </div>
     </div>
     <div class="equipo" id="equipo" role="listbox" aria-label="Estilistas"></div>
+    <!-- Lo que todos los estilistas consideran siempre (p. ej. el reloj) -->
+    <details class="pref-estilo" id="pref-estilo">
+      <summary><span class="pref-titulo">📌 Siempre considerar</span><span class="pref-resumen" id="pref-resumen">Nada marcado</span></summary>
+      <div class="pref-cuerpo">
+        <p class="pref-ayuda">Lo que marques, todos los estilistas lo incluirán en cada outfit que te propongan (si lo tienes en el closet).</p>
+        <div class="pref-chips" id="pref-chips" role="group" aria-label="Incluir siempre"></div>
+        <label class="pref-nota-label" for="pref-nota">Nota para tus estilistas</label>
+        <textarea id="pref-nota" rows="2" maxlength="300" placeholder="Ej.: prefiero colores sobrios y nada de estampados"></textarea>
+        <p class="pref-estado" id="pref-estado" aria-live="polite"></p>
+      </div>
+    </details>
     <div class="conversacion" id="conversacion" aria-live="polite"></div>
     <div class="sugerencias" id="sugerencias"></div>
     <form class="redactar" id="form-chat">
@@ -177,6 +189,10 @@
       <div class="destino" role="radiogroup" aria-label="Dónde la guardo">
         <label class="destino-op"><input type="radio" name="deseo" value="false" checked><span><b>Mi armario</b><small>Ya la tengo</small></span></label>
         <label class="destino-op"><input type="radio" name="deseo" value="true"><span><b>Lista de deseos</b><small>Aún no la tengo, quiero probármela</small></span></label>
+      </div>
+      <div class="campo-precio" id="campo-precio" hidden>
+        <label>Precio <small>(opcional)</small><input name="precio" inputmode="decimal" maxlength="14" placeholder="29.990" autocomplete="off"></label>
+        <label>Moneda<select name="moneda"><option value="CLP">CLP</option><option value="USD">USD</option></select></label>
       </div>
       <div class="modal-acciones">
         <button class="boton fantasma" value="cancelar" type="button" data-cerrar>Cancelar</button>
@@ -281,6 +297,23 @@
       <h2>Guardar outfit</h2>
       <label>Nombre<input name="nombre" maxlength="80" placeholder="Lunes de oficina" required></label>
       <div class="modal-acciones">
+        <button class="boton fantasma" type="button" data-cerrar>Cancelar</button>
+        <button class="boton primario" type="submit">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Precio de una prenda de la lista de deseos -->
+  <dialog class="modal" id="modal-precio">
+    <form method="dialog" class="modal-caja chica" id="form-precio">
+      <h2>Precio</h2>
+      <p class="modal-sub" id="precio-de"></p>
+      <div class="campo-precio">
+        <label>Precio<input name="precio" inputmode="decimal" maxlength="14" placeholder="29.990" autocomplete="off"></label>
+        <label>Moneda<select name="moneda"><option value="CLP">CLP</option><option value="USD">USD</option></select></label>
+      </div>
+      <div class="modal-acciones">
+        <button class="boton fantasma" type="button" id="btn-quitar-precio">Quitar precio</button>
         <button class="boton fantasma" type="button" data-cerrar>Cancelar</button>
         <button class="boton primario" type="submit">Guardar</button>
       </div>

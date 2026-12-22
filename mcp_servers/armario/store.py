@@ -59,6 +59,14 @@ CATEGORIAS: dict[str, dict[str, Any]] = {
     "lentes": {"tryon": None, "capa": 10, "nombre": "Lentes", "grupo": "accesorios"},
     "sombrero": {"tryon": None, "capa": 11, "nombre": "Sombrero / gorro", "grupo": "accesorios"},
     "accesorio": {"tryon": None, "capa": 9, "nombre": "Otro accesorio", "grupo": "accesorios"},
+    # Traje completo en una sola foto (saco + pantalón): ocupa el lugar de la chaqueta y de la parte de abajo
+    "traje": {"tryon": "dresses", "capa": 6, "nombre": "Traje (conjunto)", "grupo": "trajes"},
+}
+# Lo que no se puede llevar a la vez (por casillero): el vestido reemplaza arriba y abajo; el traje,
+# la chaqueta y la parte de abajo.
+EXCLUYE: dict[str, tuple[str, ...]] = {
+    "vestido": ("superior", "inferior", "traje"), "superior": ("vestido",), "inferior": ("vestido", "traje"),
+    "traje": ("abrigo", "inferior", "vestido"), "abrigo": ("traje",),
 }
 LADOS = ("izquierda", "derecha")   # del avatar: su mano izquierda sale a la derecha de la foto
 
@@ -70,13 +78,51 @@ TIPOS_ABAJO: dict[str, dict[str, Any]] = {
     "bermuda": {"nombre": "Bermuda / short", "largo": False, "en": "shorts"},
     "falda": {"nombre": "Falda", "largo": False, "en": "skirt"},
     "calza": {"nombre": "Calza / leggings", "largo": True, "en": "full-length leggings"},
+    "pantalon_traje": {"nombre": "Pantalón de traje", "largo": True, "en": "full-length tailored suit trousers"},
 }
 _ALIAS_TIPO = {   # lo más específico primero
+    "pantalon_traje": ("pantalon de traje", "pantalones de traje", "pantalon de vestir", "suit trousers", "suit pants"),
     "calza": ("calza", "calzas", "leggings", "legging", "malla", "jegging", "tights"),
     "falda": ("falda", "faldas", "minifalda", "pollera", "skirt", "skort"),
     "bermuda": ("bermuda", "bermudas", "short", "shorts", "pantaloneta", "pantalon corto", "pantalones cortos"),
     "pantalon": ("pantalon", "pantalones", "jeans", "jean", "buzo", "jogger", "chino", "cargo", "pants",
                  "trousers", "palazzo", "culotte"),
+}
+
+# Otras categorías con tipos (mismo casillero, pero se ven y se describen distinto). El primero es el
+# de siempre: las prendas guardadas antes quedan con ese tipo salvo que el nombre diga otra cosa.
+TIPOS_ARRIBA: dict[str, dict[str, Any]] = {
+    "polera": {"nombre": "Polera / top", "en": "top (t-shirt, polo or top)"},
+    "camisa": {"nombre": "Camisa casual", "en": "casual button-up shirt or blouse"},
+    "camisa_formal": {"nombre": "Camisa formal / de vestir", "en": "formal dress shirt"},
+}
+TIPOS_CALZADO: dict[str, dict[str, Any]] = {
+    "zapatos": {"nombre": "Zapatos / zapatillas", "en": "shoes"},
+    "sandalias": {"nombre": "Sandalias", "en": "sandals"},
+}
+TIPOS_ABRIGO: dict[str, dict[str, Any]] = {
+    "chaqueta": {"nombre": "Polerón / chaqueta", "en": "outer layer (jacket, coat or hoodie)"},
+    "saco": {"nombre": "Saco de traje / blazer", "en": "tailored suit jacket (blazer)"},
+}
+TIPOS: dict[str, dict[str, dict[str, Any]]] = {
+    "superior": TIPOS_ARRIBA, "inferior": TIPOS_ABAJO, "calzado": TIPOS_CALZADO, "abrigo": TIPOS_ABRIGO,
+}
+TIPO_DEFECTO = {"superior": "polera", "inferior": "pantalon", "calzado": "zapatos", "abrigo": "chaqueta"}
+_ALIAS_TIPOS: dict[str, dict[str, tuple[str, ...]]] = {
+    "inferior": _ALIAS_TIPO,
+    "superior": {"camisa_formal": ("camisa formal", "camisa de vestir", "camisas de vestir", "camisa de traje",
+                                   "camisa blanca de vestir", "dress shirt", "camisa de smoking", "camisa francesa"),
+                 "camisa": ("camisa", "camisas", "blusa", "blusas", "shirt", "button up", "button-up", "oxford",
+                            "guayabera", "camisola"),
+                 "polera": ("polera", "poleras", "camiseta", "remera", "playera", "top", "musculosa", "polo",
+                            "t-shirt", "tshirt", "tee", "body")},
+    "calzado": {"sandalias": ("sandalia", "sandalias", "chala", "chalas", "ojota", "ojotas", "hawaianas",
+                              "chancla", "chanclas", "slides", "sandals", "flip flops", "birkenstock"),
+                "zapatos": ("zapato", "zapatos", "zapatilla", "zapatillas", "bota", "botas", "botin", "botines",
+                            "mocasin", "tacos", "tenis", "sneakers", "shoes")},
+    "abrigo": {"saco": ("saco de traje", "saco", "blazer", "americana", "chaqueta de traje", "suit jacket",
+                        "vestón", "veston"),
+               "chaqueta": ("chaqueta", "polerón", "poleron", "parka", "casaca", "sweater", "hoodie")},
 }
 
 # El orden importa: lo más específico primero («chaleco de abrigo» antes que «chaleco»).
@@ -105,6 +151,8 @@ _ALIAS = {
     "sombrero": ("sombrero", "gorro", "jockey", "gorra", "boina", "beanie", "hat", "cap", "visera", "capucha"),
     "corbata": ("corbata", "corbatas", "humita", "pajarita", "corbatin", "corbatín", "tie", "bow tie"),
     "accesorio": ("accesorio", "accesorios", "guantes", "pinche", "cintillo", "tirantes", "suspensores"),
+    "traje": ("traje", "trajes", "terno", "ternos", "traje completo", "traje formal", "conjunto formal", "suit",
+              "smoking", "esmoquin", "tuxedo"),
 }
 
 _LOCK = threading.Lock()
@@ -158,6 +206,11 @@ def _conn() -> sqlite3.Connection:
         c.execute("ALTER TABLE prendas ADD COLUMN tipo TEXT DEFAULT ''")
     if "deseo" not in columnas:                     # lista de deseos: ropa que aún no tienes
         c.execute("ALTER TABLE prendas ADD COLUMN deseo INTEGER DEFAULT 0")
+    if "paleta" not in columnas:                    # tonos medidos de la foto (JSON), para los estilistas
+        c.execute("ALTER TABLE prendas ADD COLUMN paleta TEXT DEFAULT ''")
+    if "precio" not in columnas:                    # lista de deseos: cuánto cuesta (opcional)
+        c.execute("ALTER TABLE prendas ADD COLUMN precio REAL DEFAULT NULL")
+        c.execute("ALTER TABLE prendas ADD COLUMN moneda TEXT DEFAULT ''")
     if "medidas" not in {r[1] for r in c.execute("PRAGMA table_info(pruebas)")}:
         c.execute("ALTER TABLE pruebas ADD COLUMN medidas TEXT DEFAULT ''")
     col_pruebas = {r[1] for r in c.execute("PRAGMA table_info(pruebas)")}
@@ -186,6 +239,9 @@ def normalizar_categoria(valor: str) -> str:
     v = _sin_tildes(str(valor or "").strip().lower())
     if v in CATEGORIAS:
         return v
+    for cat, tipos in _ALIAS_TIPOS.items():          # el tipo como categoría: «sandalias», «camisa», «saco»…
+        if v in tipos or any(v == _sin_tildes(a) for al in tipos.values() for a in al):
+            return cat
     for cat, alias in _ALIAS.items():
         if any(v == _sin_tildes(a) for a in alias):
             return cat
@@ -197,25 +253,54 @@ def normalizar_categoria(valor: str) -> str:
     )
 
 
-def adivinar_tipo(*textos: str) -> str:
-    """Tipo de la parte de abajo según el nombre o la categoría escrita («Bermuda de lino» → bermuda)."""
+def adivinar_tipo(*textos: str, categoria: str = "inferior") -> str:
+    """Tipo según el nombre o la categoría escrita («Bermuda de lino» → bermuda, «Camisa Oxford» → camisa)."""
     v = _sin_tildes(" ".join(str(t or "") for t in textos).lower())
-    for tipo, alias in _ALIAS_TIPO.items():
+    for tipo, alias in _ALIAS_TIPOS.get(categoria, {}).items():
         if any(re.search(r"\b%s\b" % re.escape(_sin_tildes(a)), v) for a in alias):
             return tipo
-    return "pantalon"
+    return TIPO_DEFECTO.get(categoria, "")
 
 
-def normalizar_tipo(valor: str) -> str:
+def normalizar_tipo(valor: str, categoria: str = "inferior") -> str:
     v = _sin_tildes(str(valor or "").strip().lower())
+    tipos = TIPOS.get(categoria, {})
     if not v:
         return ""
-    if v in TIPOS_ABAJO:
+    if v in tipos:
         return v
-    for tipo, alias in _ALIAS_TIPO.items():
+    for tipo, alias in _ALIAS_TIPOS.get(categoria, {}).items():
         if v in (_sin_tildes(a) for a in alias):
             return tipo
-    raise ValueError("Tipo desconocido: %r. Usa uno de: %s." % (valor, ", ".join(TIPOS_ABAJO)))
+    raise ValueError("Tipo desconocido para %s: %r. Usa uno de: %s." % (categoria, valor, ", ".join(tipos) or "(ninguno)"))
+
+
+def es_tipo_escrito(valor: str, categoria: str) -> bool:
+    """¿La «categoría» que escribieron es en realidad un tipo («sandalias», «bermuda», «camisa»)?"""
+    v = _sin_tildes(str(valor or "").strip().lower())
+    return v in TIPOS.get(categoria, {}) or any(v == _sin_tildes(a) for al in _ALIAS_TIPOS.get(categoria, {}).values()
+                                                   for a in al)
+
+
+def tipo_clave(prenda: dict[str, Any]) -> str:
+    """El tipo para las claves de caché: el de siempre cuenta como «» (así no cambian las claves viejas)."""
+    cat = prenda.get("categoria")
+    t = prenda.get("tipo") or ""
+    return t if cat == "inferior" or t != TIPO_DEFECTO.get(cat) else ""
+
+
+def es_camisa(prenda: dict[str, Any]) -> bool:
+    """Una camisa (casual o formal): se puede mostrar abierta o cerrada."""
+    return prenda.get("categoria") == "superior" and prenda.get("tipo") in ("camisa", "camisa_formal")
+
+
+def sobrecamisa(prendas: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """La camisa casual que va abierta ENCIMA de otra prenda de arriba (ocupa el casillero de la chaqueta)."""
+    arriba = [p for p in prendas if p["categoria"] == "superior"]
+    if len(arriba) < 2:
+        return None
+    casuales = [p for p in arriba if p.get("tipo") == "camisa"]
+    return casuales[-1] if casuales else arriba[-1]
 
 
 def es_largo(prenda: dict[str, Any]) -> bool:
@@ -341,6 +426,145 @@ def _huella(datos: bytes) -> str:
     return hashlib.sha1(datos).hexdigest()[:16]
 
 
+# ─── tonos reales de la prenda (medidos de la foto, en tu equipo) ─────────────────────────
+# Nombres de color en español con un RGB de referencia; se elige el más cercano en espacio Lab.
+_COLORES: tuple[tuple[str, tuple[int, int, int]], ...] = (
+    ("negro", (20, 20, 22)), ("gris oscuro", (68, 68, 72)), ("gris", (128, 128, 130)), ("gris claro", (190, 190, 192)),
+    ("blanco", (245, 245, 242)), ("crema", (238, 228, 205)), ("beige", (210, 190, 155)), ("camel", (190, 140, 85)),
+    ("café", (120, 80, 45)), ("café oscuro", (70, 45, 28)), ("burdeo", (110, 25, 40)), ("rojo", (200, 35, 40)),
+    ("rosado", (235, 150, 170)), ("fucsia", (210, 40, 130)), ("naranjo", (235, 120, 35)), ("mostaza", (200, 160, 40)),
+    ("amarillo", (240, 215, 50)), ("verde oliva", (110, 110, 50)), ("verde oscuro", (30, 75, 45)), ("verde", (60, 150, 70)),
+    ("verde menta", (160, 220, 190)), ("turquesa", (40, 180, 180)), ("celeste", (150, 195, 235)), ("azul", (40, 90, 190)),
+    ("azul marino", (25, 35, 70)), ("azul petróleo", (25, 80, 95)), ("lila", (190, 160, 215)), ("morado", (100, 45, 130)),
+    # tonos apagados (los de la ropa real, que con nombres «puros» quedarían como gris)
+    ("verde militar", (70, 70, 45)), ("verde salvia", (150, 165, 140)), ("verde agua", (170, 210, 190)),
+    ("caqui", (150, 140, 100)), ("vino", (70, 25, 35)), ("azul acero", (95, 125, 155)), ("azul grisáceo", (110, 125, 145)),
+    ("chocolate", (70, 50, 40)), ("cognac", (135, 70, 45)), ("terracota", (180, 90, 60)), ("topo", (130, 110, 100)),
+    ("arena", (205, 195, 180)), ("albaricoque", (240, 190, 150)),
+)
+VERSION_PALETA = 1
+
+
+def _lab(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
+    def lin(c: float) -> float:
+        c /= 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(float(x)) for x in rgb)
+    x, y, z = (r * .4124 + g * .3576 + b * .1805) / .95047, r * .2126 + g * .7152 + b * .0722, \
+        (r * .0193 + g * .1192 + b * .9505) / 1.08883
+    f = lambda t: t ** (1 / 3) if t > 0.008856 else 7.787 * t + 16 / 116
+    fx, fy, fz = f(x), f(y), f(z)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+_COLORES_LAB = tuple((n, _lab(rgb)) for n, rgb in _COLORES)
+
+
+def nombre_color(rgb: tuple[int, int, int]) -> str:
+    L, a, b = _lab(rgb)
+    # el tono (a, b) pesa más que la luz: la foto puede estar más clara u oscura que la prenda
+    return min(_COLORES_LAB, key=lambda c: (0.6 * (c[1][0] - L)) ** 2 + (c[1][1] - a) ** 2 + (c[1][2] - b) ** 2)[0]
+
+
+def medir_paleta(ruta: str | Path, maximo: int = 3) -> list[dict[str, Any]]:
+    """Hasta `maximo` tonos de la prenda recortada (sin fondo): [{nombre, hex, pct}], del que más ocupa al que
+    menos. Los tonos que ocupan menos del 8 % (costuras, sombras, logos chicos) no cuentan."""
+    with Image.open(ruta) as im:
+        im = ImageOps.exif_transpose(im).convert("RGBA")
+        im.thumbnail((96, 96))
+        datos = getattr(im, "get_flattened_data", None) or im.getdata   # getdata se va en Pillow 14
+        pix = [p[:3] for p in datos() if p[3] > 200]
+    if len(pix) < 30:
+        return []
+    muestra = Image.new("RGB", (len(pix), 1))
+    muestra.putdata(pix)
+    cuant = muestra.quantize(colors=8, method=Image.Quantize.MEDIANCUT)
+    pal = cuant.getpalette() or []
+    cuentas: dict[str, list[float]] = {}
+    total = float(len(pix))
+    for n, idx in cuant.getcolors() or []:
+        rgb = tuple(pal[idx * 3: idx * 3 + 3])
+        nombre = nombre_color(rgb)          # tonos parecidos (mismo nombre) se suman
+        acc = cuentas.setdefault(nombre, [0.0, 0.0, 0.0, 0.0])
+        acc[0] += n
+        for i in range(3):
+            acc[i + 1] += rgb[i] * n
+    salida = []
+    for nombre, (n, r, g, b) in sorted(cuentas.items(), key=lambda kv: -kv[1][0]):
+        pct = round(100 * n / total)
+        if pct < 8:
+            continue
+        salida.append({"nombre": nombre, "hex": "#%02x%02x%02x" % (round(r / n), round(g / n), round(b / n)), "pct": pct})
+    return salida[:maximo]
+
+
+def _paleta_de_fila(r: sqlite3.Row) -> list[dict[str, Any]]:
+    try:
+        d = json.loads(r["paleta"] or "null")
+        return d["tonos"] if isinstance(d, dict) and d.get("v") == VERSION_PALETA else None
+    except (ValueError, KeyError, TypeError, IndexError):
+        return None
+
+
+def asegurar_paletas() -> None:
+    """Mide los tonos de las prendas que aún no los tienen (las guardadas antes de esta función)."""
+    with _conn() as c:
+        filas = c.execute("SELECT id, recorte, paleta FROM prendas").fetchall()
+    for r in filas:
+        if _paleta_de_fila(r) is not None:
+            continue
+        tonos: list[dict[str, Any]] = []
+        if r["recorte"]:
+            try:
+                tonos = medir_paleta(base_dir() / "prendas" / r["recorte"])
+            except Exception:  # noqa: BLE001 — una foto rara no debe romper el armario
+                tonos = []
+        with _conn() as c:
+            c.execute("UPDATE prendas SET paleta = ? WHERE id = ?",
+                      (json.dumps({"v": VERSION_PALETA, "tonos": tonos}, ensure_ascii=False), r["id"]))
+
+
+# ─── precio (lista de deseos) ────────────────────────────────────────────────────────────────
+MONEDAS = ("CLP", "USD")
+
+
+def normalizar_moneda(valor: str) -> str:
+    v = _sin_tildes(str(valor or "").strip().upper())
+    if v in ("USD", "US$", "US", "DOLAR", "DOLARES", "U$S"):
+        return "USD"
+    if v in ("", "CLP", "$", "PESO", "PESOS", "CLP$"):
+        return "CLP"
+    raise ValueError("Moneda desconocida: %r. Usa CLP o USD." % valor)
+
+
+def normalizar_precio(valor: Any, moneda: str = "CLP") -> float | None:
+    """«29.990», «$29990», «45,5», 45.5 → número; vacío o 0 → None (sin precio). En CLP no hay decimales:
+    los puntos y comas son de miles."""
+    if valor is None:
+        return None
+    if isinstance(valor, (int, float)):
+        n = float(valor)
+    else:
+        s = re.sub(r"(?i)clp|usd|us\$|\$|\s", "", str(valor))
+        if not s:
+            return None
+        if moneda == "CLP":
+            s = re.sub(r"[.,]", "", s)
+        elif "," in s and "." in s:
+            s = s.replace(",", "")                   # 1,234.50
+        else:
+            s = s.replace(",", ".")                  # 45,50
+        try:
+            n = float(s)
+        except ValueError:
+            raise ValueError("Precio inválido: %r." % valor) from None
+    if n <= 0:
+        return None
+    if n >= 1e10:
+        raise ValueError("Precio demasiado alto.")
+    return round(n) if moneda == "CLP" else round(n, 2)
+
+
 # ─── prendas ─────────────────────────────────────────────────────────────────
 
 def _prenda_dict(r: sqlite3.Row) -> dict[str, Any]:
@@ -354,30 +578,37 @@ def _prenda_dict(r: sqlite3.Row) -> dict[str, Any]:
     d["probable"] = bool(cat.get("tryon"))
     d["grupo"] = cat.get("grupo", "accesorios")
     d["lado"] = d.get("lado") or cat.get("lado") or ""
-    if d["categoria"] == "inferior":
-        d["tipo"] = d.get("tipo") if d.get("tipo") in TIPOS_ABAJO else adivinar_tipo(d.get("nombre", ""))
-        d["nombre_categoria"] = TIPOS_ABAJO[d["tipo"]]["nombre"]
+    tipos = TIPOS.get(d["categoria"])
+    if tipos:
+        d["tipo"] = d.get("tipo") if d.get("tipo") in tipos else adivinar_tipo(d.get("nombre", ""), categoria=d["categoria"])
+        d["nombre_categoria"] = tipos[d["tipo"]]["nombre"]
     else:
         d["tipo"] = ""
         d["nombre_categoria"] = cat.get("nombre", d["categoria"])
     d["deseo"] = bool(d.get("deseo"))   # en la lista de deseos: aún no la tienes, pero te la puedes probar
+    d["paleta"] = (_paleta_de_fila(r) if "paleta" in r.keys() else None) or []
+    d["precio"] = float(d["precio"]) if d.get("precio") else None
+    d["moneda"] = (d.get("moneda") or "CLP") if d["precio"] else ""
     d["url"] = "/api/armario/archivo/prendas/" + (d.get("recorte") or d["original"])
     d["url_original"] = "/api/armario/archivo/prendas/" + d["original"]
     return d
 
 
 def guardar_prenda(datos: bytes, nombre: str, categoria: str, color: str = "", notas: str = "",
-                   recortar: bool = True, lado: str = "", tipo: str = "", deseo: bool = False) -> dict[str, Any]:
-    """deseo=True la guarda en la lista de deseos (no en el closet) hasta que la pases a tu armario."""
+                   recortar: bool = True, lado: str = "", tipo: str = "", deseo: bool = False,
+                   precio: Any = None, moneda: str = "") -> dict[str, Any]:
+    """deseo=True la guarda en la lista de deseos (no en el closet) hasta que la pases a tu armario.
+    precio/moneda (CLP o USD): opcional, lo que cuesta comprarla."""
     cat = normalizar_categoria(categoria)
+    moneda = normalizar_moneda(moneda)
+    precio = normalizar_precio(precio, moneda)
     lado = normalizar_lado(cat, lado)
-    if cat == "inferior":     # «pantalón», «bermuda»… como categoría, o el tipo aparte
-        tipo = normalizar_tipo(tipo) or (normalizar_tipo(categoria) if _sin_tildes(str(categoria).lower()) in
-                                         {_sin_tildes(a) for al in _ALIAS_TIPO.values() for a in al} | set(TIPOS_ABAJO)
-                                         else adivinar_tipo(nombre))
+    if cat in TIPOS:     # «pantalón», «sandalias», «camisa»… como categoría, o el tipo aparte
+        tipo = normalizar_tipo(tipo, cat) or (normalizar_tipo(categoria, cat) if es_tipo_escrito(categoria, cat)
+                                              else adivinar_tipo(nombre, categoria=cat))
     else:
         tipo = ""
-    nombre = (str(nombre or "").strip() or (TIPOS_ABAJO[tipo]["nombre"] if tipo else CATEGORIAS[cat]["nombre"]))[:80]
+    nombre = (str(nombre or "").strip() or (TIPOS[cat][tipo]["nombre"] if tipo else CATEGORIAS[cat]["nombre"]))[:80]
     im = _abrir_imagen(datos)
     pid = uuid.uuid4().hex[:12]
     carpeta = base_dir() / "prendas"
@@ -399,6 +630,9 @@ def guardar_prenda(datos: bytes, nombre: str, categoria: str, color: str = "", n
             (pid, nombre, cat, str(color or "")[:40], str(notas or "")[:300], original, recorte,
              _huella(datos), "{}", _ahora(), lado, tipo, 1 if deseo else 0),
         )
+        if precio:
+            c.execute("UPDATE prendas SET precio = ?, moneda = ? WHERE id = ?", (precio, moneda, pid))
+    asegurar_paletas()
     return obtener_prenda(pid)
 
 
@@ -412,6 +646,7 @@ def obtener_prenda(pid: str) -> dict[str, Any]:
 
 def listar_prendas(categoria: str = "", deseo: bool | None = None) -> list[dict[str, Any]]:
     """deseo=None: todas; False: solo el closet; True: solo la lista de deseos."""
+    asegurar_paletas()
     donde, vals = [], []
     if categoria:
         donde.append("categoria = ?")
@@ -428,10 +663,18 @@ def listar_prendas(categoria: str = "", deseo: bool | None = None) -> list[dict[
 def actualizar_prenda(pid: str, **campos: Any) -> dict[str, Any]:
     actual = obtener_prenda(pid)
     sets, vals = [], []
-    if campos.get("categoria") and not campos.get("tipo") and normalizar_categoria(campos["categoria"]) == "inferior":
-        crudo = _sin_tildes(str(campos["categoria"]).lower())
-        if crudo in {_sin_tildes(a) for al in _ALIAS_TIPO.values() for a in al} | set(TIPOS_ABAJO):
-            campos = {**campos, "tipo": crudo}          # «categoria: bermuda» también cambia el tipo
+    if campos.get("categoria") and not campos.get("tipo"):
+        cat_nueva = normalizar_categoria(campos["categoria"])
+        if es_tipo_escrito(campos["categoria"], cat_nueva):
+            campos = {**campos, "tipo": campos["categoria"]}   # «categoria: bermuda» también cambia el tipo
+    if campos.get("precio") is not None or campos.get("moneda"):
+        moneda = normalizar_moneda(campos.get("moneda") or actual.get("moneda") or "CLP")
+        if campos.get("precio") is not None:     # 0 o vacío: sin precio
+            precio = normalizar_precio(campos["precio"], moneda)
+        else:
+            precio = actual.get("precio")
+        sets += ["precio = ?", "moneda = ?"]
+        vals += [precio, moneda if precio else ""]
     for k in ("nombre", "categoria", "color", "notas", "ajuste", "lado", "tipo", "deseo"):
         if k not in campos or campos[k] is None:
             continue
@@ -439,9 +682,10 @@ def actualizar_prenda(pid: str, **campos: Any) -> dict[str, Any]:
         if k == "deseo":                        # pasarla de la lista de deseos a tu armario (o al revés)
             v = 1 if v else 0
         elif k == "tipo":
-            if normalizar_categoria(campos.get("categoria") or actual["categoria"]) != "inferior":
+            cat_t = normalizar_categoria(campos.get("categoria") or actual["categoria"])
+            if cat_t not in TIPOS:
                 continue
-            v = normalizar_tipo(v) or "pantalon"
+            v = normalizar_tipo(v, cat_t) or TIPO_DEFECTO[cat_t]
         elif k == "categoria":
             v = normalizar_categoria(v)
         elif k == "lado":
@@ -779,14 +1023,25 @@ def componer_accesorios(base: str | Path, medidas: dict[str, Any] | None, prenda
 # ─── outfits y pruebas ───────────────────────────────────────────────────────
 
 def puede_ir_por_dentro(prendas: list[dict[str, Any]]) -> bool:
-    """La polera/camisa se puede meter si hay parte de abajo (pantalón, falda…) y no hay vestido."""
+    """La polera/camisa se puede meter si hay parte de abajo (pantalón, falda, traje…) y no hay vestido."""
     cats = {p["categoria"] for p in prendas}
-    return "superior" in cats and "inferior" in cats and "vestido" not in cats
+    return "superior" in cats and bool(cats & {"inferior", "traje"}) and "vestido" not in cats
+
+
+def que_se_abrocha(prendas: list[dict[str, Any]]) -> str:
+    """Qué se muestra abierto o cerrado: «chaqueta» (abrigo, saco o traje), «camisa» (una camisa sin nada
+    encima) o «» si no hay nada que abrochar. La camisa que va encima de una polera siempre va abierta."""
+    cats = {p["categoria"] for p in prendas}
+    if cats & {"abrigo", "traje"}:
+        return "chaqueta"
+    if not sobrecamisa(prendas) and any(es_camisa(p) for p in prendas):
+        return "camisa"
+    return ""
 
 
 def puede_abrochar(prendas: list[dict[str, Any]]) -> bool:
-    """La chaqueta, el abrigo o el polerón se puede mostrar abierto o abrochado."""
-    return any(p["categoria"] == "abrigo" for p in prendas)
+    """La chaqueta, el abrigo, el traje o la camisa se puede mostrar abierta o abrochada."""
+    return bool(que_se_abrocha(prendas))
 
 
 def orden_prueba(prendas: list[dict[str, Any]], por_dentro: bool = False) -> list[dict[str, Any]]:
@@ -1043,9 +1298,14 @@ def estado() -> dict[str, Any]:
                            "requiere": v.get("requiere") or ""}
                        for k, v in CATEGORIAS.items()},
         "tipos_abajo": {k: {"nombre": v["nombre"], "largo": v["largo"]} for k, v in TIPOS_ABAJO.items()},
+        "tipos": {cat: {k: {"nombre": v["nombre"], "largo": bool(v.get("largo"))} for k, v in t.items()}
+                  for cat, t in TIPOS.items()},
+        "tipo_defecto": dict(TIPO_DEFECTO),
+        "excluye": {k: list(v) for k, v in EXCLUYE.items()},
         "recorte_disponible": rembg_disponible(),
         "hf": estado_hf(),
         "vista": vista_realista(),
+        "preferencias": preferencias_estilistas(),
     }
 
 
@@ -1073,3 +1333,31 @@ def poner_vista_realista(motor: str | None = None, modelo: str | None = None) ->
             raise ValueError("Modelo inválido.")
         _set_config(vista_modelo=modelo)
     return vista_realista()
+
+
+# ─── lo que los estilistas deben considerar siempre ────────────────────────────────────────────
+NOTA_MAX = 300
+
+
+def preferencias_estilistas() -> dict[str, Any]:
+    """Categorías que el usuario quiere en todos los outfits (p. ej. el reloj) y una nota libre."""
+    try:
+        d = json.loads(_config("estilistas_pref") or "{}")
+    except ValueError:
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    siempre = [c for c in (d.get("siempre") or []) if c in CATEGORIAS]
+    return {"siempre": list(dict.fromkeys(siempre)), "nota": str(d.get("nota") or "")[:NOTA_MAX]}
+
+
+def poner_preferencias_estilistas(siempre: list[str] | None = None, nota: str | None = None) -> dict[str, Any]:
+    actual = preferencias_estilistas()
+    if siempre is not None:
+        malas = [c for c in siempre if c not in CATEGORIAS]
+        if malas:
+            raise ValueError("Categoría desconocida: %s." % ", ".join(map(str, malas)))
+        actual["siempre"] = list(dict.fromkeys(siempre))
+    if nota is not None:
+        actual["nota"] = " ".join(str(nota).split())[:NOTA_MAX]
+    _set_config(estilistas_pref=json.dumps(actual, ensure_ascii=False))
+    return actual

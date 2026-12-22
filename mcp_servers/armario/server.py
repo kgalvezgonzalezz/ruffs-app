@@ -90,18 +90,21 @@ def ver_armario(categoria: str = "") -> str:
 
 @mcp.tool()
 def guardar_prenda(imagen: str, nombre: str, categoria: str, color: str = "", notas: str = "",
-                   lado: str = "", lista_de_deseos: bool = False) -> str:
+                   lado: str = "", lista_de_deseos: bool = False, precio: str = "", moneda: str = "") -> str:
     """Guarda una prenda o accesorio a partir de una foto (ruta local del adjunto o URL http).
-    categoria: superior (polera, camisa), abrigo (polerón, chaqueta, parka), inferior (pantalon, bermuda o short, falda, calza:
-    se puede poner directo el tipo como categoría), vestido, calzado (zapatos, zapatillas, botas…), sombrero (gorro, jockey), lentes, aros, collar,
+    categoria: superior (polera o camisa), abrigo (polerón, chaqueta, parka, o saco de traje / blazer), inferior (pantalon,
+    bermuda o short, falda, calza, pantalon_traje: se puede poner directo el tipo como categoría), vestido, traje (un traje
+    completo en una sola foto: saco + pantalón), calzado (zapatos, zapatillas, botas… o sandalias), sombrero (gorro, jockey), lentes, aros, collar,
     bufanda, corbata (o humita; va con camisa), cinturon, reloj, pulsera, bolso (cartera, mochila) u
     accesorio (otro). Se aceptan sinónimos.
     lado: para reloj, pulsera y bolso, «izquierda» o «derecha» (la mano del usuario).
-    lista_de_deseos=true: es ropa que aún no tiene y quiere probarse (va a «Mi lista de deseos», no al closet).
+    lista_de_deseos=true: es ropa que aún no tiene y quiere probarse (va a «Mi lista de deseos», no al closet);
+    ahí puede llevar precio (opcional) y moneda CLP o USD.
     Mejor una foto de la prenda sola, sobre fondo liso."""
     try:
         p = store.guardar_prenda(store.leer_origen(imagen), nombre, categoria, color, notas, lado=lado,
-                                 deseo=bool(lista_de_deseos))
+                                 deseo=bool(lista_de_deseos), precio=(precio or None) if lista_de_deseos else None,
+                                 moneda=moneda)
     except (ValueError, OSError) as e:
         return "Error: %s" % e
     aviso = "" if p.get("recorte") else (
@@ -181,7 +184,8 @@ def guardar_outfit(nombre: str, prenda_ids: list[str], por_dentro: bool = False,
 def editar_prenda(prenda_id: str, nombre: str = "", categoria: str = "", color: str = "", notas: str = "",
                   lado: str = "", tipo: str = "") -> str:
     """Cambia los datos de una prenda (lado: izquierda/derecha para reloj, pulsera o bolso; tipo para la
-    parte de abajo: pantalon, bermuda, falda o calza); los campos vacíos no se tocan."""
+    parte de abajo: pantalon, bermuda, falda, calza o pantalon_traje; de arriba: polera o camisa; calzado: zapatos o
+    sandalias; abrigo: chaqueta o saco); los campos vacíos no se tocan."""
     campos = {k: v for k, v in {"nombre": nombre, "categoria": categoria, "color": color, "notas": notas,
                                 "lado": lado, "tipo": tipo}.items() if v}
     try:
@@ -228,7 +232,8 @@ def estilista(estilista_id: str = "") -> str:
         return _json([{k: e[k] for k in ("id", "nombre", "titulo", "para")} for e in estilistas.listar()])
     try:
         avatar = store.obtener_avatar()
-        return estilistas.instrucciones(estilista_id, store.listar_prendas(), [], bool(avatar)).replace(
+        return estilistas.instrucciones(estilista_id, store.listar_prendas(), [], bool(avatar),
+                                        store.preferencias_estilistas()).replace(
             "Cuando propongas un outfit concreto con prendas del closet, termina con UNA línea exacta",
             "Cuando propongas un outfit concreto, puedes mostrárselo con probar_outfit; si lo prefieres, deja")
     except KeyError as e:

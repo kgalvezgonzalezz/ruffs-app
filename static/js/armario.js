@@ -13,11 +13,13 @@
   // Por si el servidor no manda posiciones (versión vieja): x = centro, y = borde superior, w = ancho, en %.
   const RANURAS = {
     superior: { x: 50, y: 17.5, w: 52 }, abrigo: { x: 50, y: 16.5, w: 60 }, vestido: { x: 50, y: 17.5, w: 54 },
-    inferior: { x: 50, y: 45, w: 40 }, calzado: { x: 50, y: 89, w: 36 }, accesorio: { x: 58, y: 26, w: 14, centro: true },
+    inferior: { x: 50, y: 45, w: 40 }, calzado: { x: 50, y: 89, w: 36 }, traje: { x: 50, y: 16.5, w: 60 }, accesorio: { x: 58, y: 26, w: 14, centro: true },
   };
-  const EXCLUYE = { vestido: ['superior', 'inferior'], superior: ['vestido'], inferior: ['vestido'] };
+  // Lo que no se lleva a la vez, por casillero (el servidor manda la misma tabla en /estado)
+  let EXCLUYE = { vestido: ['superior', 'inferior', 'traje'], superior: ['vestido'], inferior: ['vestido', 'traje'],
+    traje: ['abrigo', 'inferior', 'vestido'], abrigo: ['traje'] };
   const FILTROS = [['', 'Todo'], ['arriba', 'Arriba'], ['abrigos', 'Polerones y chaquetas'], ['abajo', 'Abajo'],
-    ['vestidos', 'Vestidos'], ['calzado', 'Calzado'], ['accesorios', 'Accesorios']];
+    ['vestidos', 'Vestidos'], ['trajes', 'Trajes'], ['calzado', 'Calzado'], ['accesorios', 'Accesorios']];
   // Del nombre del archivo a la categoría (lo más específico primero).
   const ADIVINAR = [
     ['corbata', /corbat|humita|pajarita|\btie\b/i], ['reloj', /reloj|smartwatch|watch/i], ['pulsera', /pulsera|brazalete|esclava|bracelet/i],
@@ -25,20 +27,32 @@
     ['lentes', /lentes|gafas|anteojos|glasses/i], ['sombrero', /sombrero|gorr[oa]|jockey|boina|beanie|\bhat\b|\bcap\b/i],
     ['cinturon', /cintur[oó]n|correa|\bbelt\b/i], ['bufanda', /bufanda|pa[nñ]uelo|scarf/i],
     ['bolso', /bolso|cartera|mochila|morral|ri[nñ]onera|\bbag\b|tote/i],
-    ['calzado', /zapat|bota|botin|sandalia|tenis|chala|mocas|taco|shoe|sneaker/i],
+    ['sandalias', /sandalia|\bchalas?\b|ojota|hawaiana|chancla|\bslides?\b/i],
+    ['zapatos', /zapat|bota|botin|tenis|mocas|taco|shoe|sneaker/i],
+    ['pantalon_traje', /pantal\w*\s+de\s+(traje|vestir)/i],
+    ['saco', /\bsaco\b|blazer|americana|chaqueta de traje|vest[oó]n/i],
+    ['traje', /\btraje\b|\bterno\b|\bsuit\b|smoking|esmoquin|tuxedo/i],
     ['vestido', /vestido|enterito|jumpsuit|overol|dress/i],
     ['calza', /calza|legging|jegging|tights/i], ['falda', /falda|pollera|skirt/i],
     ['bermuda', /bermuda|\bshorts?\b|pantaloneta/i], ['pantalon', /pantal|jean|buzo|jogger|pants|chino|cargo|trouser/i],
-    ['abrigo', /chaqueta|casaca|parka|abrigo|blazer|campera|jacket|coat|cortaviento|poler[oó]n|sudadera|hoodie|sweater|su[eé]ter|chaleco|jersey|cardigan|polar/i],
-    ['superior', /polera|camis|blusa|\btop\b|musculosa|\bpolo\b|shirt|\btee\b/i],
+    ['chaqueta', /chaqueta|casaca|parka|abrigo|campera|jacket|coat|cortaviento|poler[oó]n|sudadera|hoodie|sweater|su[eé]ter|chaleco|jersey|cardigan|polar/i],
+    ['camisa_formal', /camisa\s+(formal|de\s+vestir|de\s+traje|francesa)|dress\s*shirt/i],
+    ['camisa', /camis|blusa|oxford|guayabera|\bshirt\b/i],
+    ['polera', /polera|camiseta|remera|\btop\b|musculosa|\bpolo\b|t.?shirt|\btee\b/i],
   ];
   const CON_LADO = cat => !!((S.categorias[cat] || {}).lado);
   const ORDEN_TIPOS = ['pantalon', 'bermuda', 'falda', 'calza'];
   // Casilleros de la vista 2D (estilo videojuego), de la cabeza a los pies.
   const CASILLEROS = [['sombrero', '🧢'], ['lentes', '🕶️'], ['aros', '💎'], ['collar', '📿'], ['bufanda', '🧣'],
-    ['corbata', '👔'], ['superior', '👕'], ['abrigo', '🧥'], ['vestido', '👗'], ['cinturon', '➰'], ['inferior', '👖'],
+    ['corbata', '👔'], ['superior', '👕'], ['abrigo', '🧥'], ['vestido', '👗'], ['traje', '🤵'], ['cinturon', '➰'], ['inferior', '👖'],
     ['reloj', '⌚'], ['pulsera', '💫'], ['bolso', '👜'], ['calzado', '👞'], ['accesorio', '✨']];
-  const CORTO = { abrigo: 'Chaqueta', inferior: 'Abajo', accesorio: 'Otro', calzado: 'Zapatos' };
+  const CORTO = { abrigo: 'Chaqueta', inferior: 'Abajo', accesorio: 'Otro', calzado: 'Zapatos', traje: 'Traje' };
+  // Orden de los tipos en el selector al subir una prenda (y al tocar «tipo» en el ajuste)
+  const ORDEN_TIPOS_DE = { superior: ['polera', 'camisa', 'camisa_formal'], abrigo: ['chaqueta', 'saco'],
+    inferior: ['pantalon', 'bermuda', 'falda', 'calza', 'pantalon_traje'], calzado: ['zapatos', 'sandalias'] };
+  const esCamisa = p => !!p && p.categoria === 'superior' && (p.tipo === 'camisa' || p.tipo === 'camisa_formal');
+  const esCamisaCasual = p => !!p && p.categoria === 'superior' && p.tipo === 'camisa';   // la que va abierta encima
+  const casilleroDe = id => { for (const [k, v] of S.puestas) if (v === id) return k; return null; };
   const nombreCategoria = p => p.nombre_categoria || (S.categorias[p.categoria] || {}).nombre || p.categoria;
 
   const S = {
@@ -103,7 +117,7 @@
   }
 
   function guardarPuestasLocal() {
-    try { localStorage.setItem('armario.puestas', JSON.stringify([...S.puestas.values()])); } catch (_) { /* privado */ }
+    try { localStorage.setItem('armario.puestas', JSON.stringify(puestas())); } catch (_) { /* privado */ }
   }
 
   // ─── avatar ───────────────────────────────────────────────────────────────
@@ -153,6 +167,7 @@
     const meta = crear('div', 'tarjeta-meta', nombreCategoria(p));
     if (p.lado) meta.appendChild(crear('span', 'solo-2d', p.lado === 'izquierda' ? 'mano izq.' : 'mano der.'));
     info.appendChild(meta);
+    if (p.deseo && p.precio) info.appendChild(crear('div', 'tarjeta-precio', fmtPrecio(p.precio, p.moneda)));
     cuerpo.append(foto, info);
     const borrar = crear('button', 'tarjeta-borrar', '✕');
     borrar.type = 'button'; borrar.title = p.deseo ? 'Borrar de la lista de deseos' : 'Borrar del closet'; borrar.setAttribute('aria-label', `Borrar ${p.nombre}`);
@@ -178,10 +193,25 @@
 
   function pintarCloset() {
     const lista = S.prendas.filter(p => !p.deseo && (!S.filtro || grupoDe(p) === S.filtro));
-    const ropa = lista.filter(p => !['accesorios', 'calzado'].includes(grupoDe(p)));
+    const ropa = lista.filter(p => !['accesorios', 'calzado', 'trajes'].includes(grupoDe(p)));
+    const trajes = lista.filter(p => grupoDe(p) === 'trajes');
     const accesorios = lista.filter(p => grupoDe(p) === 'accesorios');
     const zapatos = lista.filter(p => grupoDe(p) === 'calzado');
     const hijos = ropa.map(tarjeta);
+    if (trajes.length) {      // los trajes completos cuelgan en su funda, aparte del resto
+      const s = crear('section', 'trajes');
+      s.setAttribute('aria-label', 'Trajes completos');
+      s.appendChild(crear('h3', 'trajes-titulo', 'Trajes · conjuntos completos'));
+      const caja = crear('div', 'trajes-rejilla');
+      trajes.forEach((p, i) => {
+        const t = tarjeta(p, i);
+        t.classList.add('conjunto');
+        t.querySelector('.tarjeta-cuerpo').appendChild(crear('span', 'conjunto-cinta', 'Conjunto completo'));
+        caja.appendChild(t);
+      });
+      s.appendChild(caja);
+      hijos.push(s);
+    }
     if (accesorios.length || zapatos.length) {
       const est = crear('section', 'estante');
       est.setAttribute('aria-label', 'Estante de accesorios y zapatos');
@@ -201,6 +231,7 @@
     const visibles = deseos.filter(p => !S.filtro || grupoDe(p) === S.filtro);
     $('#rejilla-deseos').replaceChildren(...visibles.map(tarjeta));
     $('#contador-deseos').textContent = deseos.length;
+    pintarTotalDeseos();
     $('#deseos-nota').textContent = deseos.length
       ? 'Ropa que aún no tienes: pruébatela antes de comprarla. Mantén apretada una prenda para pasarla a tu armario o eliminarla.'
       : 'Agrega ropa que aún no tienes para ver cómo te queda antes de comprarla.';
@@ -245,7 +276,7 @@
   // ─── polera por dentro / por fuera ────────────────────────────────────────
   // Por dentro: la polera queda bajo el pantalón o la falda y se corta un poco bajo
   // su pretina, así no asoma por los lados. La foto realista la mete con IA.
-  const puedeMeter = () => S.puestas.has('superior') && S.puestas.has('inferior') && !S.puestas.has('vestido');
+  const puedeMeter = () => S.puestas.has('superior') && (S.puestas.has('inferior') || S.puestas.has('traje')) && !S.puestas.has('vestido');
   const vaPorDentro = () => S.porDentro && puedeMeter();
 
   function fajar() {
@@ -288,12 +319,25 @@
   }
 
   // ─── chaqueta abierta / abrochada (solo en la vista realista) ─────────────
-  const puedeAbrochar = () => S.puestas.has('abrigo');
+  // Con chaqueta, saco o traje se abrocha la chaqueta; con una camisa sola, la camisa. La camisa que va
+  // encima de una polera (en el casillero de la chaqueta) siempre va abierta.
+  function queSeAbrocha() {
+    const capa = prenda(S.puestas.get('abrigo'));
+    if (S.puestas.has('traje') || (capa && !esCamisa(capa))) return 'chaqueta';
+    if (capa) return '';
+    return esCamisa(prenda(S.puestas.get('superior'))) ? 'camisa' : '';
+  }
+  const puedeAbrochar = () => !!queSeAbrocha();
   const estadoChaqueta = () => (puedeAbrochar() ? S.abrochado : null);
 
   function pintarChaqueta() {
     const caja = $('#chaqueta');
-    caja.hidden = !puedeAbrochar();
+    const que = queSeAbrocha();
+    caja.hidden = !que;
+    caja.querySelector('.fajado-titulo').textContent = que === 'camisa' ? 'Camisa' : 'Chaqueta';
+    caja.setAttribute('aria-label', que === 'camisa' ? 'Camisa' : 'Chaqueta o abrigo');
+    const cerrar = caja.querySelector('[data-chaqueta="cerrada"]');
+    if (cerrar) cerrar.textContent = que === 'camisa' ? 'Cerrada' : 'Abrochada';
     caja.querySelectorAll('button').forEach(b => {
       const activo = S.abrochado !== null && (b.dataset.chaqueta === 'cerrada') === S.abrochado;
       b.classList.toggle('activo', activo);
@@ -410,9 +454,12 @@
     clon.remove();
   }
 
-  async function poner(id, desdeImg) {
+  async function poner(id, desdeImg, casillero_ = null) {
     const p = prenda(id);
     if (!p) return;
+    const slot = casillero_ || p.categoria;
+    const ya = casilleroDe(id);
+    if (ya && ya !== slot) quitar(id, true);
     const req = (S.categorias[p.categoria] || {}).requiere;
     if (req && !S.puestas.has(req)) {
       aviso(`${p.nombre} va con camisa: ponte primero una camisa o polera`, 'error');
@@ -420,17 +467,17 @@
       if (t && !REDUCIR) t.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 320 });
       return;
     }
-    for (const otra of [p.categoria, ...(EXCLUYE[p.categoria] || [])]) {
+    for (const otra of [slot, ...(EXCLUYE[slot] || [])]) {
       if (S.puestas.has(otra) && S.puestas.get(otra) !== id) quitar(S.puestas.get(otra), true);
     }
-    S.puestas.set(p.categoria, id);
+    S.puestas.set(slot, id);
     const n = crearPuesta(p);
     n.style.opacity = '0';
     marcarTarjetas();
     actualizarBotones();
     cambioDeOutfit();
     // la prenda vuela a su casillero del inventario (en el avatar 2D ya no se dibuja)
-    const casillero = $(`#casilleros .casillero[data-cat="${p.categoria}"]`);
+    const casillero = $(`#casilleros .casillero[data-cat="${slot}"]`);
     if (casillero) casillero.classList.add('esperando');
     await volar(desdeImg, casillero || n, p.url);
     if (casillero) {
@@ -445,10 +492,14 @@
 
   function quitar(id, silencioso = false) {
     const p = prenda(id);
-    if (p && S.puestas.get(p.categoria) === id) S.puestas.delete(p.categoria);
+    const k = casilleroDe(id);
+    if (k) S.puestas.delete(k);
+    // sin la polera de abajo, la camisa que iba encima pasa a ser la prenda de arriba
+    const encima = k === 'superior' && prenda(S.puestas.get('abrigo'));
+    if (encima && encima.categoria === 'superior') { S.puestas.delete('abrigo'); S.puestas.set('superior', encima.id); }
     // sin camisa no hay corbata
     for (const [cat, v] of Object.entries(S.categorias)) {
-      if (p && v.requiere === p.categoria && S.puestas.has(cat)) quitar(S.puestas.get(cat), true);
+      if (p && k && v.requiere === k && !S.puestas.has(k) && S.puestas.has(cat)) quitar(S.puestas.get(cat), true);
     }
     const n = nodoPuesta(id);
     if (n) {
@@ -478,7 +529,7 @@
     if (p) el.ajusteNombre.textContent = p.nombre;
     $('#btn-mano').hidden = !(p && CON_LADO(p.categoria));
     const bt = $('#btn-tipo');
-    bt.hidden = !(p && p.categoria === 'inferior' && S.tiposAbajo && Object.keys(S.tiposAbajo).length);
+    bt.hidden = !(p && (ORDEN_TIPOS_DE[p.categoria] || []).length > 1 && (S.tipos || {})[p.categoria]);
     if (!bt.hidden) bt.title = `Es: ${nombreCategoria(p)}. Toca para cambiar el tipo`;
   }
 
@@ -561,8 +612,9 @@
   }
 
   async function cambiarTipo(p) {
-    const i = ORDEN_TIPOS.indexOf(p.tipo);
-    const tipo = ORDEN_TIPOS[(i + 1) % ORDEN_TIPOS.length];
+    const orden = ORDEN_TIPOS_DE[p.categoria] || ORDEN_TIPOS;
+    const i = orden.indexOf(p.tipo);
+    const tipo = orden[(i + 1) % orden.length];
     try {
       Object.assign(p, await api(`/prendas/${p.id}`, json({ tipo }, 'PATCH')));
       cambioDeOutfit();
@@ -572,7 +624,15 @@
   }
 
   // ─── vista realista ───────────────────────────────────────────────────────
-  const puestas = () => [...S.puestas.values()];
+  const puestas = () => { const e = [...S.puestas.entries()]; return [...e.filter(([k]) => k !== 'abrigo'), ...e.filter(([k]) => k === 'abrigo')].map(([, id]) => id); };
+  // Para poner una lista de prendas: si hay dos de arriba, la camisa va encima (casillero de la chaqueta)
+  function casillerosDe(ids) {
+    const ps = ids.map(prenda).filter(Boolean);
+    const arriba = ps.filter(p => p.categoria === 'superior');
+    let sobre = null;
+    if (arriba.length >= 2) { const cam = arriba.filter(esCamisaCasual); sobre = (cam.length ? cam[cam.length - 1] : arriba[arriba.length - 1]).id; }
+    return [...ps.filter(p => p.id !== sobre).map(p => [p.id, p.categoria]), ...(sobre ? [[sobre, 'abrigo']] : [])];
+  }
   const probables = () => puestas().filter(id => (prenda(id) || {}).probable);
   const claveDe = (ids, dentro, abrochado = null) => ids.map(id => { const p = prenda(id) || {}; return `${id}:${p.lado || ''}:${p.tipo || ''}:${JSON.stringify(p.ajuste || {})}`; }).sort().join('|')
     + (dentro ? '|dentro' : '') + (abrochado === null || abrochado === undefined ? '' : (abrochado ? '|cerrada' : '|abierta'));
@@ -647,17 +707,64 @@
     return '$' + clp.toLocaleString('es-CL', { maximumFractionDigits: clp < 10 ? 1 : 0 }) + ' CLP';
   }
 
+  // Precios de la lista de deseos (en su moneda) y el total, en tu moneda y en la otra
+  function fmtPrecio(v, moneda) {
+    v = Number(v) || 0;
+    return moneda === 'USD' ? 'US$' + v.toLocaleString('es-CL', { maximumFractionDigits: 2 })
+      : '$' + Math.round(v).toLocaleString('es-CL') + ' CLP';
+  }
+  function pintarTotalDeseos() {
+    const caja = $('#deseos-total');
+    if (!caja) return;
+    const deseos = S.prendas.filter(p => p.deseo);
+    const con = deseos.filter(p => p.precio);
+    caja.hidden = !con.length;
+    if (!con.length) return;
+    const dolar = S.dolar || 950;
+    const clp = con.reduce((s, p) => s + (p.moneda === 'USD' ? p.precio * dolar : p.precio), 0);
+    const usd = clp / dolar;
+    const [a, b] = S.moneda === 'USD' ? [fmtPrecio(usd, 'USD'), fmtPrecio(clp, 'CLP')] : [fmtPrecio(clp, 'CLP'), fmtPrecio(usd, 'USD')];
+    const faltan = deseos.length - con.length;
+    caja.replaceChildren(crear('span', 'deseos-total-etiqueta', 'Comprar todo: '), crear('b', '', a), crear('span', 'deseos-total-otra', ` ≈ ${b}`),
+      ...(faltan ? [crear('span', 'deseos-total-otra', ` · ${faltan} sin precio`)] : []));
+    caja.title = `Con el dólar a $${Math.round(dolar).toLocaleString('es-CL')} CLP`;
+  }
+
+  let precioDe = null;
+  function abrirPrecio(p) {
+    precioDe = p;
+    const f = $('#form-precio');
+    $('#precio-de').textContent = p.nombre;
+    f.precio.value = p.precio ? (p.moneda === 'USD' ? String(p.precio).replace('.', ',') : Math.round(p.precio).toLocaleString('es-CL')) : '';
+    f.moneda.value = p.moneda || S.moneda || 'CLP';
+    $('#btn-quitar-precio').hidden = !p.precio;
+    $('#modal-precio').showModal();
+    setTimeout(() => f.precio.focus(), 50);
+  }
+  async function guardarPrecio(precio, moneda) {
+    const p = precioDe;
+    if (!p) return;
+    try {
+      const n = await api(`/prendas/${p.id}`, json({ precio, moneda }, 'PATCH'));
+      S.prendas = S.prendas.map(x => (x.id === p.id ? n : x));
+      $('#modal-precio').close();
+      pintarCloset(); marcarTarjetas();
+      aviso(n.precio ? `«${n.nombre}»: ${fmtPrecio(n.precio, n.moneda)}` : `«${n.nombre}» quedó sin precio`, 'ok');
+    } catch (e) { aviso(e.message, 'error'); }
+  }
+  $('#form-precio').addEventListener('submit', e => { e.preventDefault(); const f = e.currentTarget; guardarPrecio(f.precio.value.trim() || 0, f.moneda.value); });
+  $('#btn-quitar-precio').addEventListener('click', () => guardarPrecio(0, $('#form-precio').moneda.value));
+
   async function cargarMoneda() {
     try {
       const r = await fetch('/api/auth/settings', { credentials: 'same-origin' });
       if (r.ok) { const s = await r.json(); S.moneda = String(s.cost_currency || 'CLP').toUpperCase() === 'USD' ? 'USD' : 'CLP'; }
     } catch (_) { /* sin ajustes: pesos */ }
-    if (S.moneda === 'CLP') {
-      try {
-        const r = await fetch('/api/auth/fx/usd-clp', { credentials: 'same-origin' });
-        if (r.ok) { const d = await r.json(); if (d.usd_clp > 0) S.dolar = d.usd_clp; }
-      } catch (_) { /* dólar aproximado */ }
-    }
+    try {
+      const r = await fetch('/api/auth/fx/usd-clp', { credentials: 'same-origin' });
+      if (r.ok) { const d = await r.json(); if (d.usd_clp > 0) S.dolar = d.usd_clp; }
+    } catch (_) { /* dólar aproximado */ }
+    pintarTotalDeseos();
     pintarCosto();
     pintarOutfits();
     pintarVistaCfg();
@@ -866,9 +973,9 @@
     if ('abrochado' in o) ponerChaqueta(o.abrochado);
     for (const id of [...S.puestas.values()]) quitar(id, true);
     await esperar(REDUCIR ? 0 : 260);
-    for (const id of o.prendas) {
+    for (const [id, slot] of casillerosDe(o.prendas)) {
       const img = $('.closet').querySelector(`.tarjeta[data-id="${id}"] img`);
-      poner(id, img);
+      poner(id, img, slot);
       await esperar(REDUCIR ? 0 : 160);
     }
     if (o.url) {
@@ -921,8 +1028,16 @@
       $('#menu-nombre').textContent = p.nombre;
       $('#menu-detalle').textContent = p.deseo ? 'En tu lista de deseos' : nombreCategoria(p);
       if (p.deseo) botones.push(botonMenu('＋  Agregar a mi armario', () => alArmario(p)));
+      if (p.deseo) botones.push(botonMenu(p.precio ? `💲  Cambiar precio (${fmtPrecio(p.precio, p.moneda)})` : '💲  Ponerle precio', () => abrirPrecio(p)));
       if ([...S.puestas.values()].includes(p.id)) botones.push(botonMenu('↩  Quitármela', () => quitar(p.id)));
       else botones.push(botonMenu('✦  Probármela', () => alternar(p.id, obj.el.querySelector('img'))));
+      const debajo = S.puestas.get('superior');
+      if (esCamisaCasual(p) && debajo && debajo !== p.id && casilleroDe(p.id) !== 'abrigo') {
+        botones.push(botonMenu('🧥  Abierta, encima de ' + ((prenda(debajo) || {}).nombre || 'la polera'), () => {
+          if (S.vista === 'real') ponerVista('2d');
+          poner(p.id, obj.el.querySelector('img'), 'abrigo');
+        }));
+      }
       botones.push(botonMenu('🗑  Eliminar prenda', () => borrarPrenda(p, $('.closet').querySelector(`.tarjeta[data-id="${p.id}"]`) || obj.el), true));
     } else {
       const o = S.outfits.find(x => x.id === obj.id);
@@ -1032,7 +1147,7 @@
     if (!f) return;
     const base = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
     if (!form.nombre.value) form.nombre.value = base.slice(0, 80);
-    for (const [cat, re] of ADIVINAR) if (re.test(base)) { form.categoria.value = cat; break; }
+    for (const [cat, re] of ADIVINAR) if (re.test(base) && form.categoria.querySelector(`option[value="${cat}"]`)) { form.categoria.value = cat; break; }
     mostrarLado();
   });
 
@@ -1146,7 +1261,7 @@
     const form = e.currentTarget;
     const url = S.pruebas.get(claveOutfit()) || '';
     try {
-      const o = await api('/outfits', json({ nombre: form.nombre.value, prendas: [...S.puestas.values()], resultado: url.split('/').pop() || '', por_dentro: vaPorDentro(), abrochado: estadoChaqueta() }));
+      const o = await api('/outfits', json({ nombre: form.nombre.value, prendas: puestas(), resultado: url.split('/').pop() || '', por_dentro: vaPorDentro(), abrochado: estadoChaqueta() }));
       S.outfits.unshift(o);
       pintarOutfits();
       $('#modal-outfit').close();
@@ -1266,6 +1381,10 @@
     const deseo = $('#form-prenda').querySelector('input[name=deseo]:checked').value === 'true';
     $('#form-prenda h2').textContent = deseo ? 'A mi lista de deseos' : 'Nueva prenda';
     $('#enviar-prenda').textContent = deseo ? 'Guardar en mi lista de deseos' : 'Guardar en mi closet';
+    const precio = $('#campo-precio');
+    const antes = precio.hidden;
+    precio.hidden = !deseo;
+    if (deseo && antes) $('#form-prenda').moneda.value = S.moneda || 'CLP';
   }
   $('#form-prenda').addEventListener('change', e => { if (e.target.name === 'deseo') pintarDestino(); });
   $('#btn-prenda').addEventListener('click', () => abrirSubida(false));
@@ -1327,7 +1446,7 @@
     return { fila, b };
   }
 
-  function propuesta(ids, porDentro = null) {
+  function propuesta(ids, porDentro = null, abrochado = null) {
     const caja = crear('div', 'propuesta');
     const fotos = crear('div', 'propuesta-fotos');
     ids.forEach((id, i) => {
@@ -1340,7 +1459,7 @@
     b.type = 'button';
     b.addEventListener('click', async () => {
       if (innerWidth < 900) cerrarCajon();
-      await usarOutfit({ prendas: ids.filter(prenda), por_dentro: porDentro });
+      await usarOutfit({ prendas: ids.filter(prenda), por_dentro: porDentro, ...(abrochado === null || abrochado === undefined ? {} : { abrochado }) });
       aviso('Te puse el outfit de ' + est().nombre, 'ok');
     });
     caja.append(fotos, b);
@@ -1368,7 +1487,7 @@
       if (m.rol === 'usuario') filas.push(Object.assign(crear('div', 'burbuja usuario'), { innerHTML: formatear(m.texto) }));
       else {
         const { fila, b } = burbujaEstilista(e, m.texto, m.error ? 'error' : '');
-        if (m.outfit && m.outfit.length) b.appendChild(propuesta(m.outfit, m.por_dentro ?? null));
+        if (m.outfit && m.outfit.length) b.appendChild(propuesta(m.outfit, m.por_dentro ?? null, m.abrochado ?? null));
         filas.push(fila);
       }
     }
@@ -1406,7 +1525,7 @@
     elC.conv.appendChild(pensando.fila); elC.conv.scrollTop = elC.conv.scrollHeight;
     try {
       const r = await api('/chat', json({ estilista: e.id, mensajes: hist.filter(m => !m.error).map(m => ({ rol: m.rol, texto: m.texto })).slice(-30), puestas: puestas() }));
-      hist.push({ rol: 'estilista', texto: r.texto || '', outfit: r.outfit || [], por_dentro: r.por_dentro ?? null });
+      hist.push({ rol: 'estilista', texto: r.texto || '', outfit: r.outfit || [], por_dentro: r.por_dentro ?? null, abrochado: r.abrochado ?? null });
     } catch (err) {
       hist.push({ rol: 'estilista', texto: 'No pude responder: ' + err.message, error: true });
     } finally {
@@ -1436,6 +1555,48 @@
   elC.texto.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); enviarChat(elC.texto.value); } });
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && elC.cajon.classList.contains('abierto') && !document.querySelector('dialog[open]')) cerrarCajon(); });
 
+  // «Siempre considerar»: categorías que todos los estilistas incluyen en cada outfit, y una nota libre
+  const elP = { caja: $('#pref-estilo'), chips: $('#pref-chips'), resumen: $('#pref-resumen'), nota: $('#pref-nota'), estado: $('#pref-estado') };
+  const nombreCorto = cat => ((S.categorias[cat] || {}).nombre || cat).split(' / ')[0];
+  function pintarPrefs() {
+    if (!elP.caja) return;
+    const p = S.prefs || { siempre: [], nota: '' };
+    const tiene = new Set(S.prendas.filter(x => !x.deseo).map(x => x.categoria));
+    elP.chips.replaceChildren(...CASILLEROS.filter(([cat]) => S.categorias[cat]).map(([cat, icono]) => {
+      const b = crear('button', 'chip pref-chip' + (p.siempre.includes(cat) ? ' activo' : '') + (tiene.has(cat) ? '' : ' sin'), icono + ' ' + nombreCorto(cat));
+      b.type = 'button'; b.dataset.cat = cat; b.setAttribute('aria-pressed', p.siempre.includes(cat));
+      if (!tiene.has(cat)) b.title = 'Aún no tienes ' + nombreCorto(cat).toLowerCase() + ' en el closet';
+      return b;
+    }));
+    if (document.activeElement !== elP.nota) elP.nota.value = p.nota || '';
+    const n = p.siempre.map(nombreCorto);
+    elP.resumen.textContent = n.length ? n.join(', ') : (p.nota ? 'Con nota' : 'Nada marcado');
+    elP.caja.classList.toggle('con-algo', !!(n.length || p.nota));
+  }
+  let prefPendiente = null;
+  async function guardarPrefs(cambio) {
+    try {
+      S.prefs = await api('/preferencias', json(cambio));
+      elP.estado.textContent = 'Guardado ✓';
+      clearTimeout(prefPendiente); prefPendiente = setTimeout(() => { elP.estado.textContent = ''; }, 1800);
+    } catch (e) { aviso('No pude guardar tus preferencias: ' + e.message, 'error'); }
+    pintarPrefs();
+  }
+  if (elP.caja) {
+    elP.chips.addEventListener('click', ev => {
+      const b = ev.target.closest('.pref-chip'); if (!b) return;
+      const s = new Set((S.prefs || {}).siempre || []);
+      s.has(b.dataset.cat) ? s.delete(b.dataset.cat) : s.add(b.dataset.cat);
+      S.prefs = { ...(S.prefs || {}), siempre: [...s] }; pintarPrefs();
+      guardarPrefs({ siempre: [...s] });
+    });
+    let tNota = null;
+    elP.nota.addEventListener('input', () => { clearTimeout(tNota); tNota = setTimeout(() => guardarPrefs({ nota: elP.nota.value }), 800); });
+    elP.nota.addEventListener('blur', () => { clearTimeout(tNota); if (elP.nota.value.trim() !== ((S.prefs || {}).nota || '')) guardarPrefs({ nota: elP.nota.value }); });
+    try { elP.caja.open = localStorage.getItem('armario.prefAbierta') === '1'; } catch (_) { /* nada */ }
+    elP.caja.addEventListener('toggle', () => { try { localStorage.setItem('armario.prefAbierta', elP.caja.open ? '1' : '0'); } catch (_) { /* nada */ } });
+  }
+
   async function iniciarEstilistas() {
     try { C.lista = await api('/estilistas'); } catch (_) { $('#btn-estilistas').hidden = true; return; }
     try { C.chats = JSON.parse(localStorage.getItem('armario.chats') || '{}') || {}; } catch (_) { C.chats = {}; }
@@ -1448,34 +1609,36 @@
   async function iniciar() {
     try {
       const d = await api('/estado');
-      Object.assign(S, { avatar: d.avatar, prendas: d.prendas, outfits: d.outfits, categorias: d.categorias, probador: d.probador_disponible, hf: d.hf || S.hf, tiposAbajo: d.tipos_abajo || {} });
+      Object.assign(S, { avatar: d.avatar, prendas: d.prendas, outfits: d.outfits, categorias: d.categorias, probador: d.probador_disponible, hf: d.hf || S.hf, tiposAbajo: d.tipos_abajo || {}, tipos: d.tipos || { inferior: d.tipos_abajo || {} }, prefs: d.preferencias || { siempre: [], nota: '' } });
+      if (d.excluye) EXCLUYE = d.excluye;
     } catch (e) { aviso('No pude abrir el armario: ' + e.message, 'error'); return; }
     const grupoRopa = crear('optgroup'); grupoRopa.label = 'Ropa';
     const grupoAcc = crear('optgroup'); grupoAcc.label = 'Accesorios';
-    const tipos = S.tiposAbajo || {};
-    for (const k of ['superior', 'abrigo', 'inferior', 'vestido', 'calzado']) {
+    for (const k of ['superior', 'abrigo', 'inferior', 'vestido', 'traje', 'calzado']) {
       if (!S.categorias[k]) continue;
-      if (k === 'inferior' && Object.keys(tipos).length) {
-        for (const t of ORDEN_TIPOS) if (tipos[t]) grupoRopa.appendChild(Object.assign(crear('option', '', tipos[t].nombre), { value: t }));
+      const tipos = (S.tipos || {})[k] || {};
+      if (Object.keys(tipos).length) {   // el tipo como opción («Camisa / blusa», «Sandalias»…): mismo casillero
+        for (const t of (ORDEN_TIPOS_DE[k] || Object.keys(tipos))) if (tipos[t]) grupoRopa.appendChild(Object.assign(crear('option', '', tipos[t].nombre), { value: t }));
       } else grupoRopa.appendChild(Object.assign(crear('option', '', S.categorias[k].nombre), { value: k }));
     }
     for (const [k, v] of Object.entries(S.categorias)) if (v.grupo === 'accesorios') grupoAcc.appendChild(Object.assign(crear('option', '', v.nombre), { value: k }));
     $('#sel-categoria').replaceChildren(grupoRopa, grupoAcc);
-    $('#sel-categoria').value = 'superior';
+    $('#sel-categoria').value = $('#sel-categoria').querySelector('option[value="polera"]') ? 'polera' : 'superior';
     mostrarLado();
     pintarFiltros();
     pintarCloset();
     pintarOutfits();
     pintarAvatar();
     pintarHF();
+    pintarPrefs();
     moverPista();
     let previas = [];
     try { previas = JSON.parse(localStorage.getItem('armario.puestas') || '[]'); } catch (_) { /* nada */ }
     try { S.porDentro = localStorage.getItem('armario.porDentro') === '1'; } catch (_) { /* nada */ }
     try { const a = localStorage.getItem('armario.abrochado'); S.abrochado = a === '1' ? true : a === '0' ? false : null; } catch (_) { /* nada */ }
-    for (const id of previas) {
+    for (const [id, slot] of casillerosDe(previas)) {
       const p = prenda(id);
-      if (p && !S.puestas.has(p.categoria)) { S.puestas.set(p.categoria, id); crearPuesta(p); }
+      if (p && !S.puestas.has(slot)) { S.puestas.set(slot, id); crearPuesta(p); }
     }
     for (const o of S.outfits) {
       if (!o.url || !o.prendas.length) continue;

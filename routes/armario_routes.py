@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -33,6 +33,8 @@ class EditarPrenda(BaseModel):
     tipo: Optional[str] = Field(None, max_length=20)
     ajuste: Optional[Dict[str, float]] = None
     deseo: Optional[bool] = None          # False: pasarla de la lista de deseos a tu armario
+    precio: Optional[Union[float, str]] = None   # lista de deseos; 0 o "" lo quita
+    moneda: Optional[str] = Field(None, max_length=8)
 
 
 class Probar(BaseModel):
@@ -140,6 +142,11 @@ def _revisar_space(space: str, token: str, cuenta: str) -> Dict[str, Any]:
             "etapa": etapa, "avisos": avisos}
 
 
+class PrefEstilistas(BaseModel):
+    siempre: Optional[List[str]] = Field(None, max_length=16)
+    nota: Optional[str] = Field(None, max_length=600)
+
+
 class MensajeChat(BaseModel):
     rol: str = Field(..., pattern="^(usuario|estilista)$")
     texto: str = Field(..., max_length=4000)
@@ -166,8 +173,9 @@ async def conversar(owner: Optional[str], req: Chat) -> Dict[str, Any]:
         raise HTTPException(503, "No hay un modelo configurado en RUFFS. Elige uno en Ajustes → Modelos.")
     prendas = await run_in_threadpool(store.listar_prendas)
     hay_avatar = bool(await run_in_threadpool(store.obtener_avatar))
+    pref = await run_in_threadpool(store.preferencias_estilistas)
     msgs = estilistas.mensajes(req.estilista, [m.model_dump() for m in req.mensajes], prendas, req.puestas,
-                               hay_avatar)
+                               hay_avatar, preferencias=pref)
     # Los modelos que «piensan» (p. ej. DeepSeek V4 en OpenRouter) gastaban los 900 tokens razonando y la
     # respuesta llegaba vacía. Más margen, razonamiento corto y sin devolverlo; si igual llega vacía, un
     # segundo intento con más espacio.
@@ -185,10 +193,11 @@ async def conversar(owner: Optional[str], req: Chat) -> Dict[str, Any]:
             break
         logger.warning("Estilista %s: respuesta vacía de %s (intento %d, max_tokens=%d)", req.estilista, model,
                        intento + 1, tope)
-    texto, outfit = estilistas.separar_outfit(limpio, prendas)
+    texto, outfit = estilistas.separar_outfit(limpio, prendas, pref["siempre"], req.puestas)
     if not texto and not outfit:
         raise HTTPException(502, "El modelo respondió vacío. Prueba de nuevo.")
-    return {"texto": texto, "outfit": outfit, "por_dentro": estilistas.por_dentro_de(limpio), "modelo": model}
+    return {"texto": texto, "outfit": outfit, "por_dentro": estilistas.por_dentro_de(limpio),
+            "abrochado": estilistas.abrochado_de(limpio), "modelo": model}
 
 
 async def _leer(archivo: UploadFile) -> bytes:
@@ -286,11 +295,14 @@ def setup_armario_routes() -> APIRouter:
     @router.post("/prendas")
     async def subir_prenda(archivo: UploadFile = File(...), nombre: str = Form(""),
                            categoria: str = Form(...), color: str = Form(""), notas: str = Form(""),
-                           lado: str = Form(""), tipo: str = Form(""), deseo: bool = Form(False)):
+                           lado: str = Form(""), tipo: str = Form(""), deseo: bool = Form(False),
+                           precio: str = Form(""), moneda: str = Form("")):
         datos = await _leer(archivo)
         try:
             return await run_in_threadpool(lambda: store.guardar_prenda(datos, nombre, categoria, color, notas,
-                                                                        lado=lado, tipo=tipo, deseo=deseo))
+                                                                        lado=lado, tipo=tipo, deseo=deseo,
+                                                                        precio=precio if deseo else None,
+                                                                        moneda=moneda))
         except ValueError as e:
             raise HTTPException(400, str(e))
 
@@ -351,6 +363,17 @@ def setup_armario_routes() -> APIRouter:
     @router.get("/estilistas")
     async def lista_estilistas():
         return estilistas.listar()
+
+    @router.get("/preferencias")
+    async def preferencias():
+        return await run_in_threadpool(store.preferencias_estilistas)
+
+    @router.post("/preferencias")
+    async def poner_preferencias(req: PrefEstilistas):
+        try:
+            return await run_in_threadpool(store.poner_preferencias_estilistas, req.siempre, req.nota)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @router.post("/chat")
     async def chat(request: Request, req: Chat):

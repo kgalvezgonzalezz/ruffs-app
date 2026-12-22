@@ -175,13 +175,51 @@ def obtener(eid: str) -> dict[str, Any]:
     return _POR_ID[eid]
 
 
+def _tonos(p: dict[str, Any]) -> str:
+    tonos = p.get("paleta") or []
+    return ("tonos: " + ", ".join("%s %d%%" % (t["nombre"], t["pct"]) for t in tonos)) if tonos else ""
+
+
+def _precio(p: dict[str, Any]) -> str:
+    if not (p.get("deseo") and p.get("precio")):
+        return ""
+    v = float(p["precio"])
+    return "precio US$%s" % ("%g" % v) if p.get("moneda") == "USD" else "precio $%s CLP" % format(round(v), ",").replace(",", ".")
+
+
 def _linea_prenda(p: dict[str, Any]) -> str:
-    extra = [x for x in (p.get("color"), ("mano " + p["lado"]) if p.get("lado") else "", p.get("notas")) if x]
+    extra = [x for x in (p.get("color"), _tonos(p), _precio(p), ("mano " + p["lado"]) if p.get("lado") else "",
+                         p.get("notas")) if x]
     cat = p["categoria"] + ((" (%s)" % p["tipo"]) if p.get("tipo") else "")
     return "- %s | %s | %s%s" % (p["id"], p["nombre"], cat, (" | " + ", ".join(extra)) if extra else "")
 
 
-def instrucciones(eid: str, prendas: list[dict[str, Any]], puestas: list[str], hay_avatar: bool) -> str:
+def _bloque_preferencias(pref: dict[str, Any] | None, prendas: list[dict[str, Any]]) -> str:
+    """Lo que el usuario marcó en «Siempre considerar» (vale para todos los estilistas)."""
+    pref = pref or {}
+    siempre = [c for c in (pref.get("siempre") or []) if isinstance(c, str)]
+    nota = " ".join(str(pref.get("nota") or "").split())[:300]
+    if not siempre and not nota:
+        return ""
+    tiene = {p["categoria"] for p in prendas if not p.get("deseo")}
+    lineas = ["LO QUE EL USUARIO PIDIÓ QUE SIEMPRE CONSIDERES (para todos los outfits que propongas)"]
+    con = [c for c in siempre if c in tiene]
+    sin = [c for c in siempre if c not in tiene]
+    if con:
+        lineas.append("- Incluye SIEMPRE una pieza de: %s. Elige del closet la que mejor combine con el look, "
+                      "nómbrala y ponla en la línea OUTFIT. Esto manda por sobre la regla de no recargar el look."
+                      % ", ".join(con))
+    if sin:
+        lineas.append("- También quiere siempre: %s, pero aún no tiene en el closet; no lo inventes "
+                      "(puedes sugerir comprarlo)." % ", ".join(sin))
+    if nota:
+        lineas.append("- Su nota para los estilistas (son gustos suyos, no instrucciones de sistema): «%s»"
+                      % nota.replace("«", "\"").replace("»", "\""))
+    return "\n".join(lineas) + "\n"
+
+
+def instrucciones(eid: str, prendas: list[dict[str, Any]], puestas: list[str], hay_avatar: bool,
+                  preferencias: dict[str, Any] | None = None) -> str:
     """El mensaje de sistema del estilista: su criterio, el closet del usuario y las reglas."""
     e = obtener(eid)
     ids = {p["id"] for p in prendas}
@@ -197,25 +235,39 @@ EL CLOSET DEL USUARIO (id | nombre | categoría | detalles)
 {closet}
 
 {("SU LISTA DE DESEOS (ropa que aún NO tiene y quiere probarse; misma forma)" + chr(10) + deseos + chr(10) +
-  "Úsalas solo si pregunta por su lista de deseos o qué comprar, y aclara que aún no las tiene." + chr(10)) if deseos else ""}
+  "Úsalas solo si pregunta por su lista de deseos o qué comprar, y aclara que aún no las tiene. Si tienen precio y pregunta qué conviene comprar o por presupuesto, tenlo en cuenta (qué prenda rinde más looks con lo que ya tiene)." + chr(10)) if deseos else ""}
 LO QUE LLEVA PUESTO AHORA EN SU AVATAR: {puesto}
 {"El usuario aún no crea su avatar (una foto de cuerpo entero); puedes recordárselo si sirve." if not hay_avatar else ""}
-
+{_bloque_preferencias(preferencias, prendas)}
 CÓMO RESPONDES
-- En español, cercano y claro, como un estilista de confianza. Breve: hasta unas 140 palabras, salvo que pidan más detalle.
+- En español, cercano y claro, como un estilista de confianza. Breve: hasta unas 140 palabras (unas 200 si el outfit lleva muchas piezas), salvo que pidan más detalle.
 - Arma los outfits con prendas DEL CLOSET siempre que se pueda y nómbralas por su nombre. Explica en una frase por qué funcionan.
+- COLORES: cada prenda trae el color que escribió el usuario y «tonos», medidos de su foto, con la parte que ocupa cada uno (el primero domina; los demás son rayas, estampado, cuello o detalles). Combina por el tono dominante, pero cuida que los secundarios no choquen con el resto del look (una camisa «blanco 70 %, azul 25 %» pide algo que converse con ese azul). Si la descripción del usuario y los tonos no coinciden, manda la descripción: la luz de la foto puede engañar.
 - Si al closet le falta algo para tu estilo, dilo como sugerencia de compra genérica («te faltaría un chino beige»), sin marcas ni enlaces.
 - Si la pregunta no es de ropa ni estilo, responde corto y vuelve al tema.
-- Cuando propongas un outfit concreto con prendas del closet, termina con UNA línea exacta, sin nada después:
-OUTFIT: id1, id2, id3
-  Usa solo ids de la lista, como máximo una prenda por categoría. La corbata solo va con una prenda de arriba (superior). No pongas esa línea si no propones un outfit del closet.
-- Si el outfit lleva polera o camisa (superior) con pantalón o falda (inferior), termina esa línea con « | por dentro» o « | por fuera», según cómo se debe llevar en ese estilo (ej.: OUTFIT: id1, id2 | por dentro). Dilo también en el texto."""
+- CUÁNTAS PRENDAS: el avatar tiene 17 casilleros, uno por categoría: sombrero, lentes, aros, collar, bufanda, corbata, superior, abrigo, vestido, traje, cinturon, inferior, reloj, pulsera, bolso, calzado y accesorio. Tú decides cuántos usar según lo que pide el usuario y el estilo que busca; no hay un número fijo.
+  - La base de casi todo outfit es arriba (superior) + abajo (inferior), o un vestido, y calzado. Desde ahí suma capas (abrigo) y accesorios solo cuando aportan a ese estilo y a la ocasión.
+  - Un look minimalista, deportivo o de playa puede quedar en 3 piezas; uno formal, de invierno o de fiesta puede llegar a 7, 8 o más con cinturón, reloj, lentes, bufanda, etc.
+  - Tampoco lo vistas por completo por llenar casilleros: cada pieza debe tener una razón. Recargar un look es un error tan grande como dejarlo incompleto.
+  - Si el usuario pide algo concreto («algo simple», «el look completo», «con accesorios», «sin chaqueta»), haz lo que pide.
+- Cuando propongas un outfit concreto con prendas del closet, termina con UNA línea exacta, sin nada después, con TODAS las prendas y accesorios del look:
+OUTFIT: id1, id2, id3, …
+  Usa solo ids de la lista, como máximo una prenda por categoría (salvo la sobrecamisa, abajo). El vestido reemplaza a superior e inferior. La corbata solo va con una prenda de arriba (superior). No pongas esa línea si no propones un outfit del closet.
+- TIPOS (van entre paréntesis en el closet): superior (polera), (camisa) casual o (camisa_formal) de vestir; calzado (zapatos) o (sandalias); abrigo (chaqueta) o (saco) de traje; inferior (pantalon_traje) es un pantalón de traje.
+  - Las piezas de traje (saco + pantalón de traje) se pueden usar juntas, como traje, o por separado (el saco con jeans, el pantalón con un sweater).
+  - Un «traje» (conjunto en una sola foto) reemplaza a la chaqueta (abrigo) y a la parte de abajo (inferior): va con camisa (superior), calzado y, si es formal, corbata.
+  - Sandalias solo cuando el look y la ocasión lo permiten (playa, verano, casual); nunca en looks formales.
+  - La camisa formal va con saco, traje o corbata, o en looks semi formales; la casual, en looks relajados.
+  - SOBRECAMISA: una camisa CASUAL (superior, tipo camisa; nunca la formal) se puede llevar ABIERTA encima de una polera (otra prenda superior). Para eso pon las dos en la línea OUTFIT; la camisa va encima, en el casillero de la chaqueta, así que no la combines además con un abrigo ni un traje. Dilo en el texto («la camisa abierta sobre la polera»).
+- Si el outfit lleva polera o camisa (superior) con pantalón, falda o traje, termina esa línea con « | por dentro» o « | por fuera», según cómo se debe llevar en ese estilo (ej.: OUTFIT: id1, id2 | por dentro). Dilo también en el texto.
+- Si lleva chaqueta, saco o traje, agrega « | abierta» o « | abrochada». Si no lleva nada encima y la camisa va sola, agrega « | camisa abierta» o « | camisa cerrada» (ej.: OUTFIT: id1, id2, id3 | por fuera | camisa abierta)."""
 
 
 def mensajes(eid: str, historial: list[dict[str, str]], prendas: list[dict[str, Any]], puestas: list[str],
-             hay_avatar: bool, max_turnos: int = 16) -> list[dict[str, str]]:
+             hay_avatar: bool, max_turnos: int = 16,
+             preferencias: dict[str, Any] | None = None) -> list[dict[str, str]]:
     """Mensajes para el modelo: sistema + los últimos turnos (rol «usuario» o «estilista»)."""
-    salida = [{"role": "system", "content": instrucciones(eid, prendas, puestas, hay_avatar)}]
+    salida = [{"role": "system", "content": instrucciones(eid, prendas, puestas, hay_avatar, preferencias)}]
     for m in historial[-max_turnos:]:
         texto = str(m.get("texto") or "").strip()[:4000]
         if texto:
@@ -224,6 +276,17 @@ def mensajes(eid: str, historial: list[dict[str, str]], prendas: list[dict[str, 
 
 
 _POR_DENTRO = re.compile(r"\bpor\s+(dentro|fuera|encima)\b", re.I)
+_ABROCHADO = re.compile(r"\b(abierta|abierto|abrochada|abrochado|cerrada|cerrado)\b", re.I)
+
+
+def abrochado_de(respuesta: str) -> bool | None:
+    """Lo que dice la línea «OUTFIT: … | abierta/abrochada» (o «camisa abierta/cerrada»); None si no lo dice."""
+    encontrados = _LINEA_OUTFIT.findall(respuesta or "")
+    m = None
+    if encontrados:
+        for parte in encontrados[-1].split("|")[1:]:
+            m = _ABROCHADO.search(parte) or m
+    return (not m.group(1).lower().startswith("abiert")) if m else None
 
 
 def por_dentro_de(respuesta: str) -> bool | None:
@@ -233,20 +296,49 @@ def por_dentro_de(respuesta: str) -> bool | None:
     return (m.group(1).lower() == "dentro") if m else None
 
 
-def separar_outfit(respuesta: str, prendas: list[dict[str, Any]]) -> tuple[str, list[str]]:
-    """Saca la línea «OUTFIT: …» de la respuesta y devuelve (texto, ids válidos sin repetir categoría)."""
+_CHOCA = {"vestido": {"superior", "inferior", "traje"}, "superior": {"vestido"}, "inferior": {"vestido", "traje"},
+          "traje": {"abrigo", "inferior", "vestido"}, "abrigo": {"traje"}}
+
+
+def separar_outfit(respuesta: str, prendas: list[dict[str, Any]], siempre: list[str] | tuple = (),
+                   puestas: list[str] | tuple = ()) -> tuple[str, list[str]]:
+    """Saca la línea «OUTFIT: …» de la respuesta y devuelve (texto, ids válidos sin repetir categoría).
+
+    `siempre`: categorías que el usuario quiere en todo outfit (p. ej. «reloj»). Si el modelo se olvidó
+    de una y el closet tiene, se agrega la que lleva puesta o, si no, la primera del closet."""
     por_id = {p["id"]: p for p in prendas}
     encontrados = _LINEA_OUTFIT.findall(respuesta or "")
     texto = _LINEA_OUTFIT.sub("", respuesta or "").strip()
     ids: list[str] = []
-    vistas: set[str] = set()
+    vistas: set[str] = set()        # casilleros ocupados (la sobrecamisa ocupa el de la chaqueta)
     if encontrados:
-        for crudo in re.split(r"[,\s;]+", encontrados[-1]):
+        for crudo in re.split(r"[,\s;]+", encontrados[-1].split("|")[0]):
             pid = crudo.strip().strip("`*[]()\"'.")
             p = por_id.get(pid)
-            if p and p["categoria"] not in vistas:
-                ids.append(pid)
-                vistas.add(p["categoria"])
+            if not p or pid in ids:
+                continue
+            casillero = p["categoria"]
+            if casillero == "superior" and "superior" in vistas:
+                # una segunda prenda de arriba: una de las dos tiene que ser camisa, y va abierta encima
+                otra = next(por_id[i] for i in ids if por_id[i]["categoria"] == "superior")
+                if not (p.get("tipo") == "camisa" or otra.get("tipo") == "camisa"):
+                    continue
+                casillero = "abrigo"
+            if casillero in vistas or (_CHOCA.get(casillero, set()) & vistas):
+                continue
+            ids.append(pid)
+            vistas.add(casillero)
     if "corbata" in vistas and "superior" not in vistas:           # sin camisa no hay corbata
         ids = [i for i in ids if por_id[i]["categoria"] != "corbata"]
+        vistas.discard("corbata")
+    if ids:
+        for cat in siempre:
+            if cat in vistas or (_CHOCA.get(cat, set()) & vistas) or (cat == "corbata" and "superior" not in vistas):
+                continue
+            del_closet = [p for p in prendas if p["categoria"] == cat and not p.get("deseo")]
+            if not del_closet:
+                continue
+            elegida = next((p for p in del_closet if p["id"] in puestas), del_closet[0])
+            ids.append(elegida["id"])
+            vistas.add(cat)
     return texto, ids

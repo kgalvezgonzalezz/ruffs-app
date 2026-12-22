@@ -39,6 +39,7 @@ _QUE_ES = {
     "calzado": "shoes", "corbata": "tie", "cinturon": "belt", "bufanda": "scarf", "collar": "necklace",
     "reloj": "watch", "pulsera": "bracelet", "aros": "earrings", "bolso": "bag", "lentes": "glasses",
     "sombrero": "hat or cap", "accesorio": "accessory",
+    "traje": "complete matching suit (jacket and trousers of the same fabric)",
 }
 _DONDE = {
     "calzado": "worn as a matching pair, one shoe on each foot",
@@ -46,6 +47,7 @@ _DONDE = {
     "bufanda": "around the neck", "collar": "around the neck", "reloj": "on the {lado} wrist, visible above the sleeve cuff",
     "pulsera": "on the {lado} wrist", "aros": "on both ears", "bolso": "held in the {lado} hand or on that shoulder",
     "lentes": "over the eyes", "sombrero": "on the head", "accesorio": "where it is normally worn",
+    "traje": "the jacket and the trousers worn together as one matching suit",
 }
 
 MODELOS = (
@@ -118,22 +120,32 @@ def _foto_avatar(avatar: dict[str, Any]) -> tuple[bytes, str]:
 
 
 def _que_es(p: dict[str, Any]) -> str:
-    if p["categoria"] == "inferior":
-        return store.TIPOS_ABAJO.get(p.get("tipo") or "pantalon", store.TIPOS_ABAJO["pantalon"])["en"]
+    tipos = store.TIPOS.get(p["categoria"])
+    if tipos:
+        return tipos.get(p.get("tipo") or "", tipos[store.TIPO_DEFECTO[p["categoria"]]])["en"]
     return _QUE_ES.get(p["categoria"], "clothing item")
+
+
+def _donde(p: dict[str, Any], sobre: dict[str, Any] | None) -> str:
+    if sobre is not None and p is sobre:
+        return "worn OPEN and unbuttoned as an overshirt over the other top, which stays visible underneath"
+    if p["categoria"] == "calzado" and p.get("tipo") == "sandalias":
+        return "worn as a matching pair, one sandal on each foot, with the bare feet and toes visible"
+    return _DONDE.get(p["categoria"], "")
 
 
 def instrucciones(prendas: list[dict[str, Any]], por_dentro: bool, abrochado: bool | None, pose: str) -> str:
     """El pedido al modelo: imagen 1 = la persona; imagen 2… = cada prenda, en el orden de `prendas`."""
     lineas = []
+    sobre = store.sobrecamisa(prendas)
     for i, p in enumerate(prendas, 2):
         lado = ("left" if p.get("lado") == "izquierda" else "right")
-        donde = _DONDE.get(p["categoria"], "")
+        donde = _donde(p, sobre)
         donde = (", " + donde.format(lado=lado)) if donde else ""
         lineas.append("image %d: «%s», a %s%s" % (i, p["nombre"], _que_es(p), donde))
     cats = {p["categoria"] for p in prendas}
     abajo = next((p for p in prendas if p["categoria"] == "inferior"), None)
-    abajo_en = _que_es(abajo) if abajo else "bottoms"
+    abajo_en = _que_es(abajo) if abajo else ("suit trousers" if "traje" in cats else "bottoms")
     estilo = []
     if store.puede_ir_por_dentro(prendas):
         if por_dentro:
@@ -141,13 +153,21 @@ def instrucciones(prendas: list[dict[str, Any]], por_dentro: bool, abrochado: bo
         else:
             estilo.append("The top is worn untucked: its hem hangs loose over the waistband%s, covering the top "
                           "of the %s." % (" and the belt" if "cinturon" in cats else "", abajo_en))
-    if "abrigo" in cats:
+    que = store.que_se_abrocha(prendas)
+    if que == "chaqueta":
         if abrochado is True:
             estilo.append("The jacket or coat is closed: zipped up or buttoned all the way down the front.")
         elif abrochado is False:
             estilo.append("The jacket or coat is worn open (unzipped or unbuttoned), showing what is underneath.")
         else:
             estilo.append("The jacket or coat is worn as shown in its product photo.")
+    elif que == "camisa":
+        if abrochado is True:
+            estilo.append("The shirt is buttoned up all the way down the front.")
+        elif abrochado is False:
+            estilo.append("The shirt is worn open and unbuttoned, relaxed, showing the chest underneath.")
+    if sobre is not None and "abrigo" not in cats and "traje" not in cats:
+        estilo.append("The open overshirt is the outer layer: do not add a jacket.")
     if "cinturon" in cats and (por_dentro or "superior" not in cats):
         estilo.append("The belt buckle is visible at the front.")
     if abajo and store.es_largo(abajo):
@@ -181,7 +201,7 @@ def _mensaje(e: Exception) -> str:
 
 def clave(avatar: dict[str, Any], prendas: list[dict[str, Any]], por_dentro: bool, abrochado: bool | None,
           modelo: str, poses: int) -> str:
-    partes = [avatar.get("huella", ""), sorted([p["id"], p.get("huella"), p.get("lado"), p.get("tipo")]
+    partes = [avatar.get("huella", ""), sorted([p["id"], p.get("huella"), p.get("lado"), store.tipo_clave(p)]
                                                 for p in prendas),
               bool(por_dentro), abrochado, modelo, int(poses), VERSION]
     return "gen_" + hashlib.sha1(json.dumps(partes, sort_keys=True).encode()).hexdigest()[:20]
