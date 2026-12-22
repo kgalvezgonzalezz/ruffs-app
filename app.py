@@ -128,6 +128,10 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     "/api/cookbook/setup",  # remote pacman/apt installs
     "/api/upload",          # large files
     "/api/image",           # diffusion proxies (inpaint/harmonize/upscale/etc.) — own 120s httpx timeout
+    "/api/armario/probar",  # vista realista: Leffa + Kontext en Hugging Face (1-3 min, más si el Space despierta)
+    "/api/armario/prendas", # quitar el fondo (rembg; la 1.ª vez baja el modelo)
+    "/api/armario/avatar",  # ídem con la foto del avatar
+    "/api/armario/chat",    # estilistas: respuesta del modelo con todo el armario
 )
 
 

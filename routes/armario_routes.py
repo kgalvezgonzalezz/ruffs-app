@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from mcp_servers.armario import estilistas, store, tryon
+from mcp_servers.armario import estilistas, generador, store, tryon
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,24 @@ class Probar(BaseModel):
     accesorios_ia: bool = False
     fondo_limpio: bool = True
     por_dentro: bool = False
+    abrochado: Optional[bool] = None     # chaqueta/abrigo: True abrochada, False abierta, None como en la foto
+
+
+class VistaRealista(BaseModel):
+    motor: Optional[str] = Field(None, pattern="^(auto|ruffs|hf)$")
+    modelo: Optional[str] = Field(None, max_length=120)
+
+
+def _estado_vista() -> Dict[str, Any]:
+    v = store.vista_realista()
+    modelos = []
+    for m in generador.MODELOS + (({"id": v["modelo"], "nombre": v["modelo"].split("/")[-1], "nota": "elegido por ti",
+                                    "usd_pose": None},) if v["modelo"] not in {x["id"] for x in generador.MODELOS} else ()):
+        ok, por_que = generador.disponible(m["id"])
+        modelos.append({**m, "disponible": ok, "por_que": "" if ok else por_que[:200]})
+    activo = next((m for m in modelos if m["id"] == v["modelo"]), None)
+    usa = "ruffs" if v["motor"] == "ruffs" or (v["motor"] == "auto" and activo and activo["disponible"]) else "hf"
+    return {**v, "modelos": modelos, "usa": usa, "poses": len(generador.POSES)}
 
 
 class NuevoOutfit(BaseModel):
@@ -48,6 +66,7 @@ class NuevoOutfit(BaseModel):
     prendas: List[str] = Field(..., min_length=1, max_length=20)
     resultado: str = Field("", max_length=80)
     por_dentro: bool = False
+    abrochado: Optional[bool] = None
 
 
 class TokenHF(BaseModel):
@@ -214,6 +233,21 @@ def setup_armario_routes() -> APIRouter:
         await run_in_threadpool(store.guardar_space, req.rol, space)
         return {**await run_in_threadpool(store.estado_hf), "revision": revision}
 
+    @router.get("/vista")
+    async def vista_estado() -> Dict[str, Any]:
+        return await run_in_threadpool(_estado_vista)
+
+    @router.post("/vista")
+    async def vista_poner(request: Request, req: VistaRealista) -> Dict[str, Any]:
+        from core.middleware import require_admin
+
+        require_admin(request)
+        try:
+            await run_in_threadpool(store.poner_vista_realista, req.motor, req.modelo)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return await run_in_threadpool(_estado_vista)
+
     @router.post("/spaces/solo")
     async def solo_spaces(request: Request, req: SoloMisSpaces) -> Dict[str, Any]:
         from core.middleware import require_admin
@@ -272,7 +306,8 @@ def setup_armario_routes() -> APIRouter:
             r = await run_in_threadpool(lambda: tryon.probar(req.prendas, req.seed, not req.nueva,
                                                              accesorios_ia=req.accesorios_ia,
                                                              fondo_limpio=req.fondo_limpio,
-                                                             por_dentro=req.por_dentro))
+                                                             por_dentro=req.por_dentro,
+                                                             abrochado=req.abrochado))
         except tryon.ErrorProbador as e:
             raise HTTPException(409, str(e))
         except KeyError as e:
@@ -288,7 +323,7 @@ def setup_armario_routes() -> APIRouter:
     async def nuevo_outfit(req: NuevoOutfit):
         try:
             return await run_in_threadpool(store.guardar_outfit, req.nombre, req.prendas, req.resultado,
-                                         req.por_dentro)
+                                         req.por_dentro, req.abrochado)
         except KeyError as e:
             raise HTTPException(404, e.args[0])
         except ValueError as e:
@@ -313,11 +348,14 @@ def setup_armario_routes() -> APIRouter:
         return await conversar(get_current_user(request), req)
 
     @router.get("/archivo/{tipo}/{nombre}")
-    async def archivo(tipo: str, nombre: str):
+    async def archivo(tipo: str, nombre: str, descargar: bool = False):
         p = store.ruta_archivo(tipo, nombre)
         if not p:
             raise HTTPException(404, "No existe.")
-        return FileResponse(str(p), media_type=_MIME.get(p.suffix.lstrip(".").lower(), "application/octet-stream"),
-                            headers={"Cache-Control": "private, max-age=86400"})
+        tipo_mime = _MIME.get(p.suffix.lstrip(".").lower(), "application/octet-stream")
+        if descargar:   # «Descargar»: como archivo adjunto (también lo guarda la app de Android y la de escritorio)
+            return FileResponse(str(p), media_type=tipo_mime, filename="RUFFS-armario-%s" % p.name,
+                                headers={"Cache-Control": "private, max-age=86400"})
+        return FileResponse(str(p), media_type=tipo_mime, headers={"Cache-Control": "private, max-age=86400"})
 
     return router

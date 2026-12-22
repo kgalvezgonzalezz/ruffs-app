@@ -1,6 +1,7 @@
 // RUFFS · Armario virtual (/armario)
 // Vista 2D instantánea: tus prendas recortadas sobre tu avatar (arrastrar, escalar, girar).
-// Vista realista: Leffa / IDM-VTON en Hugging Face vía /api/armario/probar (se guarda y se reutiliza).
+// Vista realista vía /api/armario/probar (se guarda y se reutiliza): con la generación de imágenes de
+// RUFFS (tu API key, 2 poses que se deslizan, con su costo) o con Hugging Face (gratis).
 (() => {
   'use strict';
 
@@ -33,6 +34,11 @@
   ];
   const CON_LADO = cat => !!((S.categorias[cat] || {}).lado);
   const ORDEN_TIPOS = ['pantalon', 'bermuda', 'falda', 'calza'];
+  // Casilleros de la vista 2D (estilo videojuego), de la cabeza a los pies.
+  const CASILLEROS = [['sombrero', '🧢'], ['lentes', '🕶️'], ['aros', '💎'], ['collar', '📿'], ['bufanda', '🧣'],
+    ['corbata', '👔'], ['superior', '👕'], ['abrigo', '🧥'], ['vestido', '👗'], ['cinturon', '➰'], ['inferior', '👖'],
+    ['reloj', '⌚'], ['pulsera', '💫'], ['bolso', '👜'], ['calzado', '👞'], ['accesorio', '✨']];
+  const CORTO = { abrigo: 'Chaqueta', inferior: 'Abajo', accesorio: 'Otro', calzado: 'Zapatos' };
   const nombreCategoria = p => p.nombre_categoria || (S.categorias[p.categoria] || {}).nombre || p.categoria;
 
   const S = {
@@ -42,8 +48,14 @@
     pruebas: new Map(),       // clave de outfit -> url del resultado
     conAccesorios: new Set(), // claves cuyo resultado tiene accesorios pegados (se pueden pasar por IA)
     porDentro: false,         // polera/camisa metida en el pantalón o la falda
+    abrochado: null,          // chaqueta/abrigo: true abrochada, false abierta, null como en la foto
     guardarTimer: null,
     hf: { conectado: false, origen: '', cuenta: '' },
+    poses: new Map(),         // clave de outfit -> urls de las poses
+    costos: new Map(),        // clave de outfit -> { usd, motor, modelo }
+    pose: 0,                  // pose que se está viendo
+    vistaCfg: null,           // motor y modelo de la vista realista (/vista)
+    moneda: 'CLP', dolar: 950,
   };
 
   const el = {
@@ -151,9 +163,34 @@
     return t;
   }
 
+  // La ropa cuelga en el colgador; los accesorios van en los cajones de un estante y los zapatos en la zapatera.
+  const grupoDe = p => p.grupo || (S.categorias[p.categoria] || {}).grupo;
+
+  function seccionEstante(titulo, clase, items) {
+    const s = crear('div', 'estante-seccion');
+    const h = crear('h3', 'estante-titulo', titulo);
+    const caja = crear('div', clase);
+    items.forEach((p, i) => { const t = tarjeta(p, i); t.classList.add('en-cajon'); caja.appendChild(t); });
+    s.append(h, caja);
+    return s;
+  }
+
   function pintarCloset() {
-    const lista = S.prendas.filter(p => !S.filtro || (p.grupo || (S.categorias[p.categoria] || {}).grupo) === S.filtro);
-    el.rejilla.replaceChildren(...lista.map(tarjeta));
+    const lista = S.prendas.filter(p => !S.filtro || grupoDe(p) === S.filtro);
+    const ropa = lista.filter(p => !['accesorios', 'calzado'].includes(grupoDe(p)));
+    const accesorios = lista.filter(p => grupoDe(p) === 'accesorios');
+    const zapatos = lista.filter(p => grupoDe(p) === 'calzado');
+    const hijos = ropa.map(tarjeta);
+    if (accesorios.length || zapatos.length) {
+      const est = crear('section', 'estante');
+      est.setAttribute('aria-label', 'Estante de accesorios y zapatos');
+      if (accesorios.length) est.appendChild(seccionEstante('Cajones · accesorios', 'cajones', accesorios));
+      if (zapatos.length) est.appendChild(seccionEstante('Zapatera', 'cajones zapatera', zapatos));
+      hijos.push(est);
+    }
+    el.rejilla.replaceChildren(...hijos);
+    const barra = $('.barra-colgador');
+    if (barra) barra.hidden = !ropa.length;
     el.vacioCloset.hidden = S.prendas.length > 0;
     el.rejilla.hidden = S.prendas.length === 0;
     el.contador.textContent = S.prendas.length;
@@ -236,7 +273,89 @@
     }
     fajar();
     pintarFajado();
+    pintarChaqueta();
     cambioDeOutfit();
+  }
+
+  // ─── chaqueta abierta / abrochada (solo en la vista realista) ─────────────
+  const puedeAbrochar = () => S.puestas.has('abrigo');
+  const estadoChaqueta = () => (puedeAbrochar() ? S.abrochado : null);
+
+  function pintarChaqueta() {
+    const caja = $('#chaqueta');
+    caja.hidden = !puedeAbrochar();
+    caja.querySelectorAll('button').forEach(b => {
+      const activo = S.abrochado !== null && (b.dataset.chaqueta === 'cerrada') === S.abrochado;
+      b.classList.toggle('activo', activo);
+      b.setAttribute('aria-pressed', activo);
+    });
+  }
+
+  function ponerChaqueta(valor) {
+    S.abrochado = valor === null || valor === undefined ? null : !!valor;
+    try { localStorage.setItem('armario.abrochado', S.abrochado === null ? '' : (S.abrochado ? '1' : '0')); } catch (_) { /* privado */ }
+    pintarChaqueta();
+    cambioDeOutfit();
+  }
+
+  // ─── casilleros (vista 2D estilo videojuego) ──────────────────────────────
+  function pintarCasilleros() {
+    const caja = $('#casilleros');
+    if (!caja) return;
+    if (!caja.children.length) {
+      for (const [cat, icono] of CASILLEROS) {
+        if (!S.categorias[cat]) continue;
+        const b = crear('div', 'casillero');
+        b.dataset.cat = cat;
+        b.tabIndex = 0;
+        b.setAttribute('role', 'button');
+        b.append(crear('span', 'casillero-icono', icono), crear('span', 'casillero-nombre', CORTO[cat] || (S.categorias[cat].nombre || cat).split(' / ')[0]));
+        const x = crear('button', 'casillero-quitar', '✕');
+        x.type = 'button';
+        x.setAttribute('aria-label', 'Quitármela');
+        b.appendChild(x);
+        caja.appendChild(b);
+      }
+    }
+    caja.querySelectorAll('.casillero').forEach(b => {
+      const id = S.puestas.get(b.dataset.cat) || '';
+      const p = id && prenda(id);
+      const antes = b.dataset.id || '';
+      b.dataset.id = p ? id : '';
+      b.classList.toggle('lleno', !!p);
+      b.classList.toggle('elegido', !!p && S.elegida === id);
+      const nombre = (S.categorias[b.dataset.cat] || {}).nombre || b.dataset.cat;
+      b.title = p ? `${p.nombre} · toca para ajustarla` : `${nombre}: vacío · toca para ver tus prendas de este tipo`;
+      b.setAttribute('aria-label', p ? `${nombre}: ${p.nombre}` : `${nombre}: vacío`);
+      let img = b.querySelector('img');
+      if (p) {
+        if (!img) { img = crear('img'); img.alt = ''; b.insertBefore(img, b.firstChild); }
+        if (img.getAttribute('src') !== p.url) img.src = p.url;
+        b.querySelector('.casillero-icono').hidden = true;
+        if (antes !== id && !REDUCIR && !b.classList.contains('esperando')) { b.classList.remove('recien'); void b.offsetWidth; b.classList.add('recien'); }
+      } else {
+        if (img) img.remove();
+        b.querySelector('.casillero-icono').hidden = false;
+      }
+    });
+  }
+
+  function tocarCasillero(b, quitarla) {
+    const id = b.dataset.id;
+    if (id && quitarla) { quitar(id); return; }
+    if (id) {
+      if (S.vista === 'real') ponerVista('2d');
+      elegir(id);
+      const n = nodoPuesta(id);
+      if (n && !REDUCIR) n.animate([{ filter: 'brightness(1.6)' }, { filter: 'brightness(1)' }], { duration: 500 });
+      return;
+    }
+    const grupo = (S.categorias[b.dataset.cat] || {}).grupo || '';
+    S.filtro = grupo;
+    pintarFiltros();
+    pintarCloset();
+    const closet = $('.closet');
+    if (closet) closet.scrollIntoView({ behavior: REDUCIR ? 'auto' : 'smooth', block: 'start' });
   }
 
   function nodoPuesta(id) { return el.capas.querySelector(`.puesta[data-id="${id}"]`); }
@@ -276,7 +395,8 @@
       { transform: `translate(${dx * 0.45}px, ${dy * 0.45 - 90}px) scale(${(s0 + 1) / 2}) rotate(8deg)`, opacity: 1, offset: .55 },
       { transform: 'translate(0, 0) scale(1) rotate(0)', opacity: 1 },
     ], { duration: 720, easing: 'cubic-bezier(.22,1,.36,1)' });
-    await anim.finished.catch(() => {});
+    // con la pestaña en segundo plano la animación puede no terminar nunca: no esperar más de ~1 s
+    await Promise.race([anim.finished.catch(() => {}), esperar(1000)]);
     clon.remove();
   }
 
@@ -299,7 +419,14 @@
     marcarTarjetas();
     actualizarBotones();
     cambioDeOutfit();
-    await volar(desdeImg, n, p.url);
+    // la prenda vuela a su casillero del inventario (en el avatar 2D ya no se dibuja)
+    const casillero = $(`#casilleros .casillero[data-cat="${p.categoria}"]`);
+    if (casillero) casillero.classList.add('esperando');
+    await volar(desdeImg, casillero || n, p.url);
+    if (casillero) {
+      casillero.classList.remove('esperando', 'recien');
+      if (!REDUCIR) { void casillero.offsetWidth; casillero.classList.add('recien'); }
+    }
     n.style.opacity = '';
     if (!REDUCIR) n.animate([{ transform: `${n.style.transform} scale(1.08)` }, { transform: `${n.style.transform} scale(1)` }],
       { duration: 480, easing: 'cubic-bezier(.34,1.56,.64,1)' });
@@ -334,6 +461,7 @@
   // ─── ajustar (arrastrar, escalar, girar) ──────────────────────────────────
   function elegir(id) {
     S.elegida = id;
+    document.querySelectorAll('#casilleros .casillero').forEach(b => b.classList.toggle('elegido', !!id && b.dataset.id === id));
     el.capas.querySelectorAll('.puesta').forEach(n => n.classList.toggle('elegida', n.dataset.id === id));
     const p = id && prenda(id);
     el.ajuste.hidden = !p;
@@ -436,10 +564,12 @@
   // ─── vista realista ───────────────────────────────────────────────────────
   const puestas = () => [...S.puestas.values()];
   const probables = () => puestas().filter(id => (prenda(id) || {}).probable);
-  const claveDe = (ids, dentro) => ids.map(id => { const p = prenda(id) || {}; return `${id}:${p.lado || ''}:${p.tipo || ''}:${JSON.stringify(p.ajuste || {})}`; }).sort().join('|') + (dentro ? '|dentro' : '');
-  const claveOutfit = () => claveDe(puestas(), vaPorDentro());
+  const claveDe = (ids, dentro, abrochado = null) => ids.map(id => { const p = prenda(id) || {}; return `${id}:${p.lado || ''}:${p.tipo || ''}:${JSON.stringify(p.ajuste || {})}`; }).sort().join('|')
+    + (dentro ? '|dentro' : '') + (abrochado === null || abrochado === undefined ? '' : (abrochado ? '|cerrada' : '|abierta'));
+  const claveOutfit = () => claveDe(puestas(), vaPorDentro(), estadoChaqueta());
 
   function cambioDeOutfit() {
+    S.pose = 0;
     const url = S.pruebas.get(claveOutfit());
     el.vistaReal.disabled = !url;
     if (S.vista === 'real' && !url) ponerVista('2d');
@@ -448,6 +578,8 @@
 
   function actualizarBotones() {
     pintarFajado();
+    pintarChaqueta();
+    pintarCasilleros();
     const hay = S.puestas.size > 0;
     el.btnQuitar.disabled = !hay;
     el.btnOutfit.disabled = !hay;
@@ -463,8 +595,123 @@
     el.pista.style.transform = `translateX(${b.offsetLeft - 3}px)`;
   }
 
+  // ─── poses y costo de la vista realista ───────────────────────────────────
+  const posesDe = clave => S.poses.get(clave) || (S.pruebas.get(clave) ? [S.pruebas.get(clave)] : []);
+
+  function pintarPoses() {
+    const lista = posesDe(claveOutfit());
+    const caja = $('#poses');
+    const varias = lista.length > 1;
+    caja.hidden = !(S.vista === 'real' && lista.length);       // siempre, por el botón de descargar
+    caja.querySelectorAll('[data-pose]').forEach(b => { b.hidden = !varias; });
+    $('#pose-puntos').hidden = !varias;
+    const actual = lista[Math.min(S.pose, lista.length - 1)] || '';
+    const bajar = $('#btn-descargar');
+    bajar.href = actual ? actual + (actual.includes('?') ? '&' : '?') + 'descargar=1' : '#';
+    const fecha = new Date().toISOString().slice(0, 10);
+    bajar.download = `RUFFS-outfit-${fecha}${varias ? '-pose' + (S.pose + 1) : ''}.jpg`;
+    $('#pose-puntos').replaceChildren(...lista.map((_, i) => crear('i', i === S.pose ? 'activo' : '')));
+    $('#pose-puntos').setAttribute('aria-label', `Pose ${S.pose + 1} de ${lista.length}`);
+  }
+
+  function cambiarPose(paso) {
+    if (S.vista !== 'real') return;
+    const lista = posesDe(claveOutfit());
+    if (lista.length < 2) return;
+    S.pose = (S.pose + paso + lista.length) % lista.length;
+    const img = el.fotoReal;
+    const entra = () => {
+      if (!REDUCIR) img.animate([{ transform: `translateX(calc(-50% + ${paso > 0 ? 40 : -40}px))`, opacity: 0 },
+        { transform: 'translateX(-50%)', opacity: 1 }], { duration: 320, easing: 'cubic-bezier(.22,1,.36,1)' });
+    };
+    img.onload = entra;
+    img.src = lista[S.pose];
+    pintarPoses();
+  }
+
+  function fmtCosto(usd) {
+    const v = Number(usd);
+    if (!(v > 0)) return '';
+    if (S.moneda === 'USD') return 'US$' + (v < 0.01 ? v.toFixed(4) : v < 1 ? v.toFixed(3) : v.toFixed(2));
+    const clp = v * (S.dolar || 950);
+    return '$' + clp.toLocaleString('es-CL', { maximumFractionDigits: clp < 10 ? 1 : 0 }) + ' CLP';
+  }
+
+  async function cargarMoneda() {
+    try {
+      const r = await fetch('/api/auth/settings', { credentials: 'same-origin' });
+      if (r.ok) { const s = await r.json(); S.moneda = String(s.cost_currency || 'CLP').toUpperCase() === 'USD' ? 'USD' : 'CLP'; }
+    } catch (_) { /* sin ajustes: pesos */ }
+    if (S.moneda === 'CLP') {
+      try {
+        const r = await fetch('/api/auth/fx/usd-clp', { credentials: 'same-origin' });
+        if (r.ok) { const d = await r.json(); if (d.usd_clp > 0) S.dolar = d.usd_clp; }
+      } catch (_) { /* dólar aproximado */ }
+    }
+    pintarCosto();
+    pintarOutfits();
+    pintarVistaCfg();
+  }
+
+  function pintarCosto() {
+    const p = $('#costo-vista');
+    const c = S.costos.get(claveOutfit());
+    if (S.vista !== 'real' || !c) { p.hidden = true; return; }
+    const total = (S.vistaCfg || {}).gasto_total_usd;
+    const n = posesDe(claveOutfit()).length;
+    if (c.motor === 'hf' || !(c.usd > 0)) {
+      p.textContent = 'Esta vista: gratis (Hugging Face)';
+    } else {
+      p.replaceChildren('Esta vista costó ', crear('b', '', fmtCosto(c.usd)),
+        ` · ${n} pose${n > 1 ? 's' : ''}${c.modelo ? ' · ' + c.modelo : ''}`);
+      p.title = 'US$' + Number(c.usd).toFixed(4);
+    }
+    if (total > 0) p.append(` · Total en el armario: ${fmtCosto(total)}`);
+    p.hidden = false;
+  }
+
+  // ─── motor de la vista realista ───────────────────────────────────────────
+  async function cargarVistaCfg() {
+    try { S.vistaCfg = await api('/vista'); } catch (_) { S.vistaCfg = null; }
+    pintarVistaCfg();
+  }
+
+  function pintarVistaCfg() {
+    const v = S.vistaCfg;
+    const b = $('#btn-vista');
+    if (!v) { b.textContent = '⚙ Vista realista'; return; }
+    const activo = (v.modelos || []).find(m => m.id === v.modelo);
+    b.textContent = v.usa === 'ruffs' ? `⚙ Vista realista: ${activo ? activo.nombre : v.modelo}` : '⚙ Vista realista: Hugging Face (gratis)';
+    document.querySelectorAll('#form-vista input[name=motor]').forEach(r => { r.checked = r.value === v.motor; });
+    const sel = $('#vista-modelo');
+    sel.replaceChildren(...(v.modelos || []).map(m => {
+      const precio = m.usd_pose ? ` · ~${fmtCosto(m.usd_pose * (v.poses || 2))} por vista` : '';
+      const o = crear('option', '', `${m.nombre}${precio}${m.nota ? ' · ' + m.nota : ''}${m.disponible ? '' : ' (no está en tus API keys)'}`);
+      o.value = m.id;
+      o.disabled = !m.disponible;
+      return o;
+    }));
+    sel.value = v.modelo;
+    sel.disabled = v.motor === 'hf';
+    const nota = $('#vista-nota');
+    if (v.motor !== 'hf' && activo && !activo.disponible) {
+      nota.textContent = v.motor === 'auto' ? 'Ese modelo no está en tus API keys: por ahora se usa Hugging Face. Agrega una key de OpenRouter en Ajustes.'
+        : 'Ese modelo no está en tus API keys: elige otro o agrega una key de OpenRouter en Ajustes.';
+    } else nota.textContent = v.usa === 'ruffs' ? `Cada vista son ${v.poses || 2} poses; ya generadas, se reutilizan sin costo.` : '';
+    $('#vista-gasto').textContent = v.gasto_total_usd > 0 ? `Llevas gastado en vistas realistas: ${fmtCosto(v.gasto_total_usd)}.` : '';
+  }
+
+  $('#form-vista').addEventListener('change', async e => {
+    const cuerpo = e.target.name === 'motor' ? { motor: e.target.value } : e.target.id === 'vista-modelo' ? { modelo: e.target.value } : null;
+    if (!cuerpo) return;
+    try { S.vistaCfg = await api('/vista', json(cuerpo)); pintarVistaCfg(); aviso('Guardado ✓', 'ok'); }
+    catch (err) { aviso(err.message, 'error'); pintarVistaCfg(); }
+  });
+
   function ponerVista(v) {
-    const url = S.pruebas.get(claveOutfit());
+    const lista = posesDe(claveOutfit());
+    if (S.pose >= lista.length) S.pose = 0;
+    const url = lista[S.pose] || S.pruebas.get(claveOutfit());
     if (v === 'real' && !url) return;
     S.vista = v;
     el.vista2d.classList.toggle('activo', v === '2d');
@@ -482,6 +729,9 @@
       el.figura.classList.remove('en-real');
       setTimeout(() => { if (S.vista === '2d') el.fotoReal.hidden = true; }, 650);
     }
+    el.figura.closest('.tablero').classList.toggle('en-real', v === 'real');   // la foto usa todo el ancho
+    pintarPoses();
+    pintarCosto();
   }
 
   function destellos() {
@@ -508,26 +758,38 @@
     const clave = claveOutfit();
     if (!conIA && S.pruebas.has(clave)) { ponerVista('real'); return; }
     const boton = conIA ? $('#btn-ia') : el.btnReal;
+    // Con tu cuenta de Hugging Face conectada, los accesorios (zapatos, cinturón, reloj…) los pone
+    // la IA de una vez: pegados encima se ven falsos.
+    const nAcc = S.puestas.size - probables().length;
+    const conKey = !conIA && (S.vistaCfg || {}).usa === 'ruffs';
+    const iaAuto = !conIA && !conKey && nAcc > 0 && !!(S.hf || {}).conectado;
     boton.disabled = true;
     el.btnReal.classList.add('trabajando');
     el.btnReal.querySelector('.brillo-texto').textContent = 'Probando…';
     el.progreso.hidden = false;
     const total = conIA ? 38 * Math.ceil((S.puestas.size - probables().length) / 3)
+      : conKey ? 22
       : Math.max(4, SEG_POR_PRENDA * probables().length + 3
-        + (vaPorDentro() || puestas().some(id => { const q = prenda(id) || {}; return q.categoria === 'inferior' && ((S.tiposAbajo || {})[q.tipo] || {}).largo; }) ? 35 : 0));
+        + (vaPorDentro() || estadoChaqueta() !== null || puestas().some(id => { const q = prenda(id) || {}; return q.categoria === 'inferior' && ((S.tiposAbajo || {})[q.tipo] || {}).largo; }) ? 35 : 0)
+        + (iaAuto ? 38 * Math.ceil(nAcc / 3) : 0));
     const t0 = performance.now();
     el.progresoRelleno.style.width = '3%';
     const tic = setInterval(() => {
       const s = (performance.now() - t0) / 1000;
       el.progresoRelleno.style.width = Math.min(94, 3 + 91 * (1 - Math.exp(-s / (total * 0.55)))) + '%';
       const resta = Math.max(1, Math.round(total - s));
-      el.progresoTexto.textContent = conIA ? `La IA te está poniendo los accesorios… unos ${resta} s`
+      el.progresoTexto.textContent = conKey ? (s < total ? `Generando 2 poses con tu API key… unos ${resta} s` : 'Casi listo…')
+        : conIA ? `La IA te está poniendo los accesorios… unos ${resta} s`
         : !probables().length ? 'Poniendo tus accesorios…'
         : s < total ? `Vistiéndote con IA… unos ${resta} s` : 'Casi listo… (el Space puede tener cola)';
     }, 400);
     try {
-      const r = await api('/probar', json({ prendas: ids, accesorios_ia: conIA, por_dentro: vaPorDentro() }));
+      const r = await api('/probar', json({ prendas: ids, accesorios_ia: conIA || iaAuto, por_dentro: vaPorDentro(), abrochado: estadoChaqueta() }));
       S.pruebas.set(clave, r.url);
+      S.poses.set(clave, r.urls && r.urls.length ? r.urls : [r.url]);
+      S.costos.set(clave, { usd: r.costo_usd || 0, motor: r.motor || 'hf', modelo: r.modelo || '' });
+      S.pose = 0;
+      if (!r.desde_cache && r.costo_usd > 0 && S.vistaCfg) S.vistaCfg.gasto_total_usd = (S.vistaCfg.gasto_total_usd || 0) + r.costo_usd;
       const ia = /Kontext/.test(r.modelo || '');
       if (r.agregados && r.agregados.length && !ia) S.conAccesorios.add(clave); else S.conAccesorios.delete(clave);
       if (conIA) { el.fotoReal.classList.remove('visible'); await esperar(REDUCIR ? 0 : 450); el.fotoReal.removeAttribute('src'); }
@@ -536,7 +798,9 @@
       cambioDeOutfit();
       ponerVista('real');
       destellos();
-      aviso(r.desde_cache ? 'Ya la tenías generada ✦' : `¡Listo! (${r.modelo || 'IA'})`, 'ok');
+      const pago = r.costo_usd > 0 ? fmtCosto(r.costo_usd) : '';
+      aviso(r.desde_cache ? 'Ya la tenías generada ✦ (sin costo)'
+        : `¡Listo! (${r.modelo || 'IA'})${pago ? ' · costó ' + pago : ''}${(r.urls || []).length > 1 ? ' · desliza para ver la otra pose' : ''}`, 'ok');
       if (r.aviso) aviso(r.aviso, 'error');
       else if (r.agregados && r.agregados.length && !ia) aviso('Accesorios pegados encima. Para que se vean reales: ✦ Accesorios con IA');
     } catch (e) {
@@ -570,7 +834,13 @@
         try { await api(`/outfits/${o.id}`, { method: 'DELETE' }); S.outfits = S.outfits.filter(x => x.id !== o.id); pintarOutfits(); }
         catch (err) { aviso(err.message, 'error'); }
       });
-      c.append(minis, crear('span', '', o.nombre), borrar);
+      c.append(minis, crear('span', '', o.nombre));
+      if (o.costo_usd > 0) {
+        const k = crear('span', 'outfit-costo', fmtCosto(o.costo_usd));
+        k.title = `La vista realista de este outfit costó US$${Number(o.costo_usd).toFixed(4)}`;
+        c.appendChild(k);
+      }
+      c.appendChild(borrar);
       const usar = () => usarOutfit(o);
       c.addEventListener('click', usar);
       c.addEventListener('keydown', e => { if (e.key === 'Enter') usar(); });
@@ -581,6 +851,7 @@
   async function usarOutfit(o) {
     ponerVista('2d');
     if (o.por_dentro !== undefined && o.por_dentro !== null) ponerFajado(o.por_dentro, true);
+    if ('abrochado' in o) ponerChaqueta(o.abrochado);
     for (const id of [...S.puestas.values()]) quitar(id, true);
     await esperar(REDUCIR ? 0 : 260);
     for (const id of o.prendas) {
@@ -588,7 +859,13 @@
       poner(id, img);
       await esperar(REDUCIR ? 0 : 160);
     }
-    if (o.url) { S.pruebas.set(claveOutfit(), o.url); cambioDeOutfit(); }
+    if (o.url) {
+      const k = claveOutfit();
+      S.pruebas.set(k, o.url);
+      if (o.urls) S.poses.set(k, o.urls);
+      if (o.costo_usd !== undefined) S.costos.set(k, { usd: o.costo_usd || 0, motor: o.costo_usd > 0 ? 'ruffs' : 'hf', modelo: o.modelo || '' });
+      cambioDeOutfit();
+    }
   }
 
   // ─── borrar prenda ────────────────────────────────────────────────────────
@@ -743,7 +1020,7 @@
     const form = e.currentTarget;
     const url = S.pruebas.get(claveOutfit()) || '';
     try {
-      const o = await api('/outfits', json({ nombre: form.nombre.value, prendas: [...S.puestas.values()], resultado: url.split('/').pop() || '', por_dentro: vaPorDentro() }));
+      const o = await api('/outfits', json({ nombre: form.nombre.value, prendas: [...S.puestas.values()], resultado: url.split('/').pop() || '', por_dentro: vaPorDentro(), abrochado: estadoChaqueta() }));
       S.outfits.unshift(o);
       pintarOutfits();
       $('#modal-outfit').close();
@@ -756,7 +1033,7 @@
   function pintarHF() {
     const h = S.hf || {};
     const b = $('#btn-hf');
-    b.textContent = h.conectado ? `✓ Hugging Face${h.cuenta ? ': ' + h.cuenta : ''} · cuota de tu cuenta` : '✦ Más cuota para la vista realista';
+    b.textContent = h.conectado ? `✓ Hugging Face${h.cuenta ? ': ' + h.cuenta : ''} · cuota y Spaces ›` : '✦ Hugging Face (gratis): más cuota y tus Spaces ›';
     b.classList.toggle('conectado', !!h.conectado);
     $('#hf-pasos').hidden = !!h.conectado;
     $('#hf-listo').hidden = !h.conectado;
@@ -826,8 +1103,32 @@
     if (cerrar) cerrar.closest('dialog').close();
     const aj = e.target.closest('[data-ajuste]');
     if (aj) ajustar(aj.dataset.ajuste);
-    if (!e.target.closest('.puesta, .ajuste')) elegir(null);
+    const cas = e.target.closest('.casillero');
+    if (cas) tocarCasillero(cas, !!e.target.closest('.casillero-quitar'));
+    const flecha = e.target.closest('[data-pose]');
+    if (flecha) cambiarPose(Number(flecha.dataset.pose));
+    if (!e.target.closest('.puesta, .ajuste, .casillero')) elegir(null);
   });
+  document.addEventListener('keydown', e => {
+    const cas = e.target.closest && e.target.closest('.casillero');
+    if (cas && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tocarCasillero(cas, false); }
+    if (S.vista === 'real' && !e.target.closest('input, textarea, select, dialog')) {
+      if (e.key === 'ArrowRight') cambiarPose(1);
+      if (e.key === 'ArrowLeft') cambiarPose(-1);
+    }
+  });
+  // deslizar sobre la foto realista para ver la otra pose
+  (() => {
+    let x0 = null;
+    el.figura.addEventListener('pointerdown', e => { if (S.vista === 'real') x0 = e.clientX; });
+    el.figura.addEventListener('pointerup', e => {
+      if (x0 === null) return;
+      const dx = e.clientX - x0;
+      x0 = null;
+      if (Math.abs(dx) > 40) cambiarPose(dx < 0 ? 1 : -1);
+    });
+    el.figura.addEventListener('pointercancel', () => { x0 = null; });
+  })();
   document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
   $('#btn-prenda').addEventListener('click', () => $('#modal-prenda').showModal());
   $('#btn-avatar').addEventListener('click', () => $('#modal-avatar').showModal());
@@ -842,6 +1143,13 @@
     if (!b) return;
     if (S.vista === 'real') ponerVista('2d');
     ponerFajado(b.dataset.fajado === 'dentro');
+  });
+  $('#chaqueta').addEventListener('click', e => {
+    const b = e.target.closest('[data-chaqueta]');
+    if (!b) return;
+    const valor = b.dataset.chaqueta === 'cerrada';
+    ponerChaqueta(S.abrochado === valor ? null : valor);      // tocarla de nuevo: como en la foto
+    if (S.vista === 'real' && !S.pruebas.has(claveOutfit())) ponerVista('2d');
   });
   document.addEventListener('keydown', e => {
     if (!S.elegida || e.target.closest('input, select, dialog')) return;
@@ -1025,17 +1333,23 @@
     let previas = [];
     try { previas = JSON.parse(localStorage.getItem('armario.puestas') || '[]'); } catch (_) { /* nada */ }
     try { S.porDentro = localStorage.getItem('armario.porDentro') === '1'; } catch (_) { /* nada */ }
+    try { const a = localStorage.getItem('armario.abrochado'); S.abrochado = a === '1' ? true : a === '0' ? false : null; } catch (_) { /* nada */ }
     for (const id of previas) {
       const p = prenda(id);
       if (p && !S.puestas.has(p.categoria)) { S.puestas.set(p.categoria, id); crearPuesta(p); }
     }
     for (const o of S.outfits) {
       if (!o.url || !o.prendas.length) continue;
-      S.pruebas.set(claveDe(o.prendas, o.por_dentro), o.url);
+      const k = claveDe(o.prendas, o.por_dentro, o.abrochado);
+      S.pruebas.set(k, o.url);
+      if (o.urls) S.poses.set(k, o.urls);
+      if (o.costo_usd !== undefined) S.costos.set(k, { usd: o.costo_usd || 0, motor: o.costo_usd > 0 ? 'ruffs' : 'hf', modelo: o.modelo || '' });
     }
     marcarTarjetas();
     actualizarBotones();
     cambioDeOutfit();
+    cargarVistaCfg();
+    cargarMoneda();
   }
   iniciar();
   iniciarEstilistas();

@@ -28,6 +28,7 @@
     <!-- Escenario: el avatar con la ropa puesta -->
     <section class="escenario" aria-label="Tu avatar">
       <div class="foco" aria-hidden="true"></div>
+      <div class="tablero">
       <div class="lienzo" id="lienzo">
         <div class="figura" id="figura">
           <img class="avatar-img" id="avatar-img" alt="Tu avatar" hidden>
@@ -40,8 +41,19 @@
           </svg>
           <div class="capas" id="capas"></div>
           <img class="foto-real" id="foto-real" alt="Prueba realista" hidden>
+          <div class="poses" id="poses" hidden>
+            <button type="button" class="pose-flecha" data-pose="-1" aria-label="Pose anterior">‹</button>
+            <span class="pose-puntos" id="pose-puntos" aria-live="polite"></span>
+            <button type="button" class="pose-flecha" data-pose="1" aria-label="Pose siguiente">›</button>
+            <a class="pose-flecha pose-descargar" id="btn-descargar" href="#" download aria-label="Descargar esta imagen" title="Descargar esta imagen">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+          </div>
         </div>
         <div class="sombra-piso" aria-hidden="true"></div>
+      </div>
+      <!-- Casilleros: uno por tipo de prenda; se llenan al ponerte algo -->
+      <aside class="casilleros" id="casilleros" aria-label="Lo que llevas puesto"></aside>
       </div>
 
       <div class="vacio-avatar" id="vacio-avatar" hidden>
@@ -72,13 +84,19 @@
           <button type="button" data-fajado="fuera" aria-pressed="true" class="activo" title="La polera o camisa por encima del pantalón o la falda">Por fuera</button>
           <button type="button" data-fajado="dentro" aria-pressed="false" title="La polera o camisa metida en el pantalón o la falda: lo clásico en looks formales y semi formales">Por dentro</button>
         </div>
+        <div class="fajado" id="chaqueta" role="group" aria-label="Chaqueta o abrigo" hidden>
+          <span class="fajado-titulo">Chaqueta</span>
+          <button type="button" data-chaqueta="abierta" aria-pressed="false" title="En la vista realista: la chaqueta o el abrigo abierto, mostrando lo de abajo. Tócalo de nuevo para dejarla como en la foto">Abierta</button>
+          <button type="button" data-chaqueta="cerrada" aria-pressed="false" title="En la vista realista: la chaqueta o el abrigo abrochado o con el cierre subido. Tócalo de nuevo para dejarla como en la foto">Abrochada</button>
+        </div>
         <button class="boton brillo" id="btn-realista" type="button" disabled>
           <span class="brillo-texto">✦ Verla realista</span>
         </button>
         <button class="boton fantasma" id="btn-ia" type="button" hidden title="FLUX.1 Kontext pone tus accesorios con luz y sombras reales (~35 s, gratis en Hugging Face)">✦ Accesorios con IA</button>
         <button class="boton fantasma" id="btn-guardar-outfit" type="button" disabled>Guardar outfit</button>
         <button class="boton fantasma" id="btn-quitar-todo" type="button" disabled>Quitar todo</button>
-        <button class="enlace-cuota" id="btn-hf" type="button" data-abrir="modal-hf">✦ Más cuota para la vista realista</button>
+        <button class="enlace-cuota" id="btn-vista" type="button" data-abrir="modal-vista">⚙ Vista realista</button>
+        <p class="costo-vista" id="costo-vista" hidden></p>
       </div>
       <div class="progreso" id="progreso" hidden>
         <div class="progreso-barra"><span id="progreso-relleno"></span></div>
@@ -176,6 +194,27 @@
   </dialog>
 
   <!-- Guardar outfit -->
+  <!-- Con qué se hace la vista realista -->
+  <dialog class="modal" id="modal-vista">
+    <form method="dialog" class="modal-caja chica" id="form-vista">
+      <h2>Vista realista</h2>
+      <p>Elige con qué se genera la foto realista de tus outfits.</p>
+      <div class="motores" role="radiogroup" aria-label="Motor">
+        <label class="motor"><input type="radio" name="motor" value="auto"><span><b>Automático</b>
+          <small>Con tu API key si tienes el modelo de imagen; si no, Hugging Face.</small></span></label>
+        <label class="motor"><input type="radio" name="motor" value="ruffs"><span><b>Con tu API key</b>
+          <small>Una sola pasada con todas tus prendas: 2 poses en ~20 s, fiel a colores y estampados. Se cobra en tu proveedor.</small></span></label>
+        <label class="motor"><input type="radio" name="motor" value="hf"><span><b>Hugging Face (gratis)</b>
+          <small>Prenda por prenda, 1–3 min y menos fiel.</small></span></label>
+      </div>
+      <label>Modelo de imagen<select id="vista-modelo"></select></label>
+      <p class="nota" id="vista-nota"></p>
+      <p class="nota" id="vista-gasto"></p>
+      <button class="enlace-cuota" id="btn-hf" type="button" data-abrir="modal-hf">✦ Hugging Face: más cuota y tus Spaces</button>
+      <div class="modal-acciones"><button class="boton fantasma" type="submit">Cerrar</button></div>
+    </form>
+  </dialog>
+
   <dialog class="modal" id="modal-hf">
     <form class="modal-caja chica" id="form-hf" autocomplete="off">
       <h2>Más cuota para la vista realista</h2>

@@ -119,20 +119,24 @@ def definir_avatar(imagen: str) -> str:
 
 @mcp.tool()
 def probar_outfit(prenda_ids: list[str], seed: int = 42, accesorios_ia: bool = False,
-                  fondo_limpio: bool = True, por_dentro: bool = False) -> list:
-    """Genera una foto realista del usuario con esas prendas y accesorios (ids de ver_armario). La IA viste
-    la ropa por capas (abajo/vestido → arriba → abrigo, ~20 s por prenda) y luego se agregan zapatos y
-    accesorios en su lugar. accesorios_ia=true hace que FLUX.1 Kontext los ponga con luz y sombras reales
-    (~35 s más, retoca un poco la cara); úsalo si el usuario pide que se vean más reales. Si ya se generó,
-    sale al instante. fondo_limpio=false deja el fondo original de la foto. por_dentro=true mete la
+                  fondo_limpio: bool = True, por_dentro: bool = False, abrochado: bool | None = None) -> list:
+    """Genera una foto realista del usuario con esas prendas y accesorios (ids de ver_armario). Si hay una
+    API key con un modelo de imagen (motor de la vista realista: auto/ruffs), se hace de una sola pasada con
+    todas las prendas y salen 2 poses (~US$0,05 cada una, ~20 s). Si no, con Hugging Face (gratis): la IA
+    viste la ropa por capas (~20 s por prenda) y luego se agregan zapatos y accesorios; ahí
+    accesorios_ia=true hace que FLUX.1 Kontext los ponga con luz y sombras reales. Si ya se generó,
+    sale al instante (sin costo). fondo_limpio=false deja el fondo original de la foto. por_dentro=true mete la
     polera/camisa en el pantalón o la falda (lo clásico en looks formales, semi formales y de oficina);
-    por defecto va por fuera."""
+    por defecto va por fuera. abrochado=true cierra la chaqueta/abrigo/polerón, false la deja abierta;
+    sin indicarlo queda como la viste el probador."""
     try:
         r = tryon.probar([str(i) for i in prenda_ids], seed=int(seed), accesorios_ia=bool(accesorios_ia),
-                         fondo_limpio=bool(fondo_limpio), por_dentro=bool(por_dentro))
+                         fondo_limpio=bool(fondo_limpio), por_dentro=bool(por_dentro),
+                         abrochado=None if abrochado is None else bool(abrochado))
     except (tryon.ErrorProbador, KeyError, ValueError) as e:
         return ["Error: %s" % (e.args[0] if e.args else e)]
-    _ULTIMAS[(tuple(sorted(str(i) for i in prenda_ids)), bool(r.get("por_dentro")))] = Path(r["ruta"]).name
+    _ULTIMAS[(tuple(sorted(str(i) for i in prenda_ids)), bool(r.get("por_dentro")),
+              r.get("abrochado"))] = Path(r["ruta"]).name
     texto = "Listo%s (modelo: %s). Imagen: %s" % (
         " (ya estaba generada)" if r.get("desde_cache") else "", r.get("modelo") or "?", r.get("ruta"))
     if r.get("agregados"):
@@ -142,20 +146,30 @@ def probar_outfit(prenda_ids: list[str], seed: int = 42, accesorios_ia: bool = F
         texto += "\n" + r["aviso"]
     if r.get("por_dentro"):
         texto += "\nPolera/camisa por dentro."
+    if r.get("costo_usd"):
+        texto += "\nCostó US$%.3f (%d pose%s)." % (r["costo_usd"], len(r.get("urls") or [1]),
+                                                  "s" if len(r.get("urls") or [1]) > 1 else "")
+    if len(r.get("urls") or []) > 1:
+        texto += "\nOtras poses: %s" % ", ".join(r["urls"][1:])
+    if r.get("abrochado") is not None:
+        texto += "\nChaqueta %s." % ("abrochada" if r["abrochado"] else "abierta")
     return [texto, Image(path=r["ruta"])]
 
 
 @mcp.tool()
-def guardar_outfit(nombre: str, prenda_ids: list[str], por_dentro: bool = False) -> str:
+def guardar_outfit(nombre: str, prenda_ids: list[str], por_dentro: bool = False,
+                   abrochado: bool | None = None) -> str:
     """Guarda una combinación de prendas con un nombre (por ejemplo «Lunes oficina»).
-    por_dentro=true: la polera/camisa va metida en el pantalón o la falda."""
+    por_dentro=true: la polera/camisa va metida en el pantalón o la falda.
+    abrochado=true/false: la chaqueta o abrigo abrochado o abierto (sin indicarlo, como en la foto)."""
     try:
-        resultado = _ULTIMAS.get((tuple(sorted(str(i) for i in prenda_ids)), bool(por_dentro)), "")
-        o = store.guardar_outfit(nombre, [str(i) for i in prenda_ids], resultado, bool(por_dentro))
+        abrochado = None if abrochado is None else bool(abrochado)
+        resultado = _ULTIMAS.get((tuple(sorted(str(i) for i in prenda_ids)), bool(por_dentro), abrochado), "")
+        o = store.guardar_outfit(nombre, [str(i) for i in prenda_ids], resultado, bool(por_dentro), abrochado)
     except (KeyError, ValueError) as e:
         return "Error: %s" % (e.args[0] if e.args else e)
     return "Outfit guardado.\n%s" % _json({"id": o["id"], "nombre": o["nombre"], "prendas": o["prendas"],
-                                            "por_dentro": o["por_dentro"]})
+                                            "por_dentro": o["por_dentro"], "abrochado": o["abrochado"]})
 
 
 @mcp.tool()

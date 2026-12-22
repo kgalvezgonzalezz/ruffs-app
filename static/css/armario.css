@@ -247,6 +247,40 @@ img { -webkit-user-drag: none; user-select: none; }
   display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #fff; background: var(--grad);
   animation: pop .4s var(--resorte);
 }
+/* Estante: cajones para los accesorios y una zapatera (no cuelgan de una percha) */
+.barra-colgador[hidden] { display: none; }
+.estante {
+  grid-column: 1 / -1; display: grid; gap: 14px; margin-top: 6px; padding: 14px 12px 16px; border-radius: var(--r-md);
+  background: linear-gradient(180deg, color-mix(in srgb, #6b4a2f 30%, var(--panel)), color-mix(in srgb, #3b2a1c 40%, var(--bg-2)));
+  border: 1px solid color-mix(in srgb, #8a6440 45%, var(--line-2));
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, .06), inset 0 -10px 18px rgba(0, 0, 0, .3), var(--sombra);
+}
+.estante-titulo { margin: 0 2px 8px; font: 700 11px var(--display); letter-spacing: .08em; text-transform: uppercase; color: color-mix(in srgb, #e9c79c 75%, var(--muted)); }
+.cajones { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+.tarjeta.en-cajon { padding-top: 0; transform-origin: 50% 100%; animation: cajon-sale .55s var(--suave) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
+.tarjeta.en-cajon::before { display: none; }
+.tarjeta.en-cajon:hover { animation: none; }
+.tarjeta.en-cajon .tarjeta-cuerpo {
+  position: relative; border-radius: 10px; border-color: color-mix(in srgb, #8a6440 40%, var(--line));
+  background: linear-gradient(180deg, color-mix(in srgb, #1c1410 70%, var(--panel)), var(--panel));
+  box-shadow: inset 0 6px 12px rgba(0, 0, 0, .45);
+}
+/* el frente del cajón, con su manilla */
+.tarjeta.en-cajon .tarjeta-info {
+  position: relative; padding-top: 14px;
+  background: linear-gradient(180deg, color-mix(in srgb, #8a6440 38%, var(--panel-2)), color-mix(in srgb, #5a3f28 40%, var(--panel)));
+  border-top: 1px solid color-mix(in srgb, #e9c79c 25%, transparent);
+}
+.tarjeta.en-cajon .tarjeta-info::before {
+  content: ""; position: absolute; top: 5px; left: 50%; width: 34px; height: 5px; transform: translateX(-50%); border-radius: 99px;
+  background: linear-gradient(180deg, #e8dccb, #9b8d7a); box-shadow: 0 1px 2px rgba(0, 0, 0, .5);
+}
+.tarjeta.en-cajon .tarjeta-foto { background: radial-gradient(circle at 50% 70%, rgba(255, 255, 255, .05), transparent 70%); }
+.tarjeta.en-cajon:hover .tarjeta-cuerpo { transform: translateY(-4px); }
+.tarjeta.en-cajon.puesta-ya::after { top: 6px; }
+.zapatera .tarjeta.en-cajon .tarjeta-foto { aspect-ratio: 4 / 3; }
+@keyframes cajon-sale { from { opacity: 0; transform: translateY(10px) scaleY(.92); } to { opacity: 1; transform: none; } }
+
 .tarjeta-foto { aspect-ratio: 1; min-height: 0; overflow: hidden; display: grid; place-items: center; padding: 10px;
   background: radial-gradient(circle at 50% 40%, var(--panel-2), var(--panel)); }
 .tarjeta-foto img { width: 100%; height: 100%; min-height: 0; object-fit: contain; filter: drop-shadow(0 6px 8px rgba(0,0,0,.25)); transition: transform .4s var(--resorte); }
@@ -433,6 +467,86 @@ img { -webkit-user-drag: none; user-select: none; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
+/* ── Tablero estilo videojuego: el avatar a la izquierda y los casilleros a la derecha ── */
+.tablero { position: relative; flex: 1; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); min-height: 0; }
+.tablero .lienzo { padding-right: 6px; }
+.tablero.en-real { grid-template-columns: minmax(0, 1fr); }
+.tablero.en-real .casilleros { display: none; }
+.tablero.en-real .lienzo { padding-left: 12px; padding-right: 12px; }
+/* en computador el escenario tiene el alto de la ventana: que el avatar (y la foto realista) quepan sobre los botones */
+@media (min-width: 861px) { .figura { height: clamp(300px, calc(100dvh - 410px), 640px); } }
+.casilleros {
+  position: relative; z-index: 2; align-self: stretch; display: grid; gap: 7px; padding: 16px 12px 16px 2px;
+  grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: center;
+  min-height: 0; max-height: 100%; overflow-y: auto; scrollbar-width: thin;
+}
+.casillero {
+  position: relative; aspect-ratio: 1; display: grid; place-items: center; padding: 6px 4px 16px; cursor: pointer;
+  border-radius: 12px; border: 1.5px solid var(--line-2); color: var(--muted); font: inherit;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--panel-2) 92%, #000), color-mix(in srgb, var(--bg) 85%, #000));
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--bg) 60%, transparent), inset 0 8px 18px rgba(0, 0, 0, .35);
+  transition: transform .2s var(--resorte), border-color .25s, box-shadow .25s;
+}
+.casillero:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--acento-2) 60%, var(--line-2)); }
+.casillero:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+.casillero-icono { font-size: 22px; opacity: .35; filter: grayscale(1); line-height: 1; }
+.casillero img { position: absolute; left: 12%; top: 8%; width: 76%; height: 66%; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .45)); }
+.casillero-nombre {
+  position: absolute; left: 3px; right: 3px; bottom: 4px; font: 700 9px/1.1 var(--display); letter-spacing: .04em;
+  text-transform: uppercase; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.casillero.lleno {
+  border-color: transparent; color: var(--fg);
+  background: linear-gradient(var(--panel-2), var(--panel-2)) padding-box, var(--grad) border-box;
+  box-shadow: 0 0 16px -4px color-mix(in srgb, var(--acento) 55%, transparent), inset 0 8px 18px rgba(0, 0, 0, .25);
+}
+.casillero.elegido { box-shadow: 0 0 0 2px var(--acento-3), 0 0 22px -2px color-mix(in srgb, var(--acento-3) 70%, transparent); }
+.casillero.recien { animation: casillero-entra .55s var(--resorte); }
+.casillero.esperando img { opacity: 0; }
+/* La ropa ya no se dibuja encima del avatar 2D: se ve en los casilleros. Del ajuste quedan solo las
+   opciones que cambian la foto realista (mano y tipo) y quitarla. */
+.figura .capas { display: none; }
+.ajuste [data-ajuste="menos"], .ajuste [data-ajuste="mas"], .ajuste [data-ajuste="izq"],
+.ajuste [data-ajuste="der"], .ajuste [data-ajuste="reset"] { display: none; }
+@keyframes casillero-entra { 0% { transform: scale(.7); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+.casillero-quitar {
+  position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; cursor: pointer;
+  display: grid; place-items: center; font-size: 11px; line-height: 1; color: #fff; background: var(--peligro);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .4); opacity: 0; transform: scale(.6); transition: opacity .2s, transform .2s var(--resorte);
+}
+.casillero.lleno:hover .casillero-quitar, .casillero.lleno:focus-within .casillero-quitar, .casillero.elegido .casillero-quitar { opacity: 1; transform: scale(1); }
+@media (hover: none) { .casillero.lleno .casillero-quitar { opacity: 1; transform: scale(1); } }
+
+/* poses de la vista realista: se desliza para ver la otra */
+.poses {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 31; display: flex; align-items: center; gap: 8px;
+  padding: 4px 6px; border-radius: 999px; background: rgba(15, 13, 20, .55); backdrop-filter: blur(8px);
+}
+.poses[hidden] { display: none; }
+.pose-flecha { border: 0; background: none; color: #fff; font-size: 20px; line-height: 1; width: 28px; height: 28px; border-radius: 50%; cursor: pointer; }
+.pose-flecha:hover { background: rgba(255, 255, 255, .15); }
+.pose-flecha[hidden], .pose-puntos[hidden] { display: none; }
+.pose-descargar { display: grid; place-items: center; text-decoration: none; }
+.pose-descargar svg { width: 18px; height: 18px; }
+.poses .pose-descargar:not(:first-child) { margin-left: 2px; border-left: 1px solid rgba(255, 255, 255, .2); border-radius: 0 50% 50% 0; padding-left: 4px; }
+.pose-puntos { display: flex; gap: 6px; }
+.pose-puntos i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, .4); transition: background .2s, transform .2s; }
+.pose-puntos i.activo { background: #fff; transform: scale(1.25); }
+.figura.en-real { touch-action: pan-y; }
+
+/* lo que costó la vista realista */
+.costo-vista { flex-basis: 100%; margin: 0; text-align: center; font-size: 12.5px; color: var(--muted); }
+.costo-vista b { color: var(--acento-3); font-weight: 700; }
+.outfit .outfit-costo { font-size: 11px; font-weight: 700; color: var(--acento-3); padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--acento-3) 14%, transparent); }
+
+/* motor de la vista realista */
+.motores { display: grid; gap: 8px; }
+.modal label.motor { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--line-2); cursor: pointer; color: var(--fg); font-weight: 400; }
+.modal label.motor:has(input:checked) { border-color: var(--acento); background: color-mix(in srgb, var(--acento) 9%, transparent); }
+.modal .motor input { width: auto; margin-top: 3px; accent-color: var(--acento); }
+.motor span { display: grid; gap: 2px; }
+.motor small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+
 /* ── Teléfono y tablet (también la app de RUFFS para Android). Al final: manda sobre lo de arriba ── */
 /* una columna (tablet, teléfono): la página se desplaza entera; el closet no queda en una franja con su propio scroll */
 @media (max-width: 860px) {
@@ -442,6 +556,14 @@ img { -webkit-user-drag: none; user-select: none; }
 }
 /* teléfono (también la app de RUFFS para Android): que el encabezado quepa entero */
 @media (max-width: 560px) {
+  .tablero { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+  .tablero.en-real { grid-template-columns: minmax(0, 1fr); }
+  .tablero .lienzo { padding: 18px 4px 6px 10px; }
+  .figura { height: min(58vh, 470px); }
+  .casilleros { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 12px 10px 12px 2px; }
+  .casillero { border-radius: 10px; padding: 4px 3px 14px; }
+  .casillero-icono { font-size: 18px; }
+  .casillero-nombre { font-size: 8px; }
   .barra { padding: 10px 12px; gap: 8px; }
   .marca > span:not(.marca-icono) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: inset(50%); }
   .barra-acciones { gap: 6px; min-width: 0; }

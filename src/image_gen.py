@@ -201,7 +201,7 @@ def _err(resp) -> str:
     return f"El proveedor respondió {resp.status_code}: {text}"
 
 
-async def _openrouter(client, url, model_id, headers, prompt, images, size):
+async def _openrouter(client, url, model_id, headers, prompt, images, size, max_tokens=None):
     content = [{"type": "text", "text": prompt}]
     for data, mime in images:
         content.append({"type": "image_url", "image_url": {"url": _data_url(data, mime)}})
@@ -213,6 +213,8 @@ async def _openrouter(client, url, model_id, headers, prompt, images, size):
     }
     if size and "gemini" in model_id.lower():
         payload["image_config"] = {"aspect_ratio": aspect_ratio(size)}
+    if max_tokens:   # sin tope, OpenRouter reserva el máximo posible y rechaza (402) con poco saldo
+        payload["max_tokens"] = int(max_tokens)
     resp = await client.post(url, json=payload, headers=headers)
     if resp.status_code != 200:
         raise RuntimeError(_err(resp))
@@ -346,7 +348,7 @@ async def run(prompt: str, *, images: Iterable[tuple[bytes, str]] = (), model_sp
 
 
 async def edit_bytes(prompt: str, images: list, *, model_spec: str = "", size: str = "",
-                     owner: Optional[str] = None) -> tuple[bytes, str, Optional[float]]:
+                     owner: Optional[str] = None, max_tokens: Optional[int] = None) -> tuple[bytes, str, Optional[float]]:
     """Edita y devuelve (bytes, modelo, costo) sin guardar en la galería. Lo usa
     el «relleno con IA» del editor de fotos de la Galería. Lanza RuntimeError
     con un mensaje legible si algo falla."""
@@ -359,7 +361,8 @@ async def edit_bytes(prompt: str, images: list, *, model_spec: str = "", size: s
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             if is_openrouter(url):
-                refs, cost, _note = await _openrouter(client, url, model_id, headers, prompt, list(images), size)
+                refs, cost, _note = await _openrouter(client, url, model_id, headers, prompt, list(images), size,
+                                                       max_tokens=max_tokens)
             else:
                 refs, cost, _sz = await _openai(client, url, model_id, headers, prompt, list(images), size, "medium")
             ref = refs[0]

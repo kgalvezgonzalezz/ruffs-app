@@ -158,8 +158,15 @@ def _conn() -> sqlite3.Connection:
         c.execute("ALTER TABLE prendas ADD COLUMN tipo TEXT DEFAULT ''")
     if "medidas" not in {r[1] for r in c.execute("PRAGMA table_info(pruebas)")}:
         c.execute("ALTER TABLE pruebas ADD COLUMN medidas TEXT DEFAULT ''")
+    col_pruebas = {r[1] for r in c.execute("PRAGMA table_info(pruebas)")}
+    if "costo_usd" not in col_pruebas:              # lo que costó (vista realista con tu API key)
+        c.execute("ALTER TABLE pruebas ADD COLUMN costo_usd REAL DEFAULT NULL")
+    if "extras" not in col_pruebas:                 # las otras poses (JSON con nombres de archivo)
+        c.execute("ALTER TABLE pruebas ADD COLUMN extras TEXT DEFAULT ''")
     if "por_dentro" not in {r[1] for r in c.execute("PRAGMA table_info(outfits)")}:
         c.execute("ALTER TABLE outfits ADD COLUMN por_dentro INTEGER DEFAULT 0")
+    if "abrochado" not in {r[1] for r in c.execute("PRAGMA table_info(outfits)")}:
+        c.execute("ALTER TABLE outfits ADD COLUMN abrochado INTEGER DEFAULT NULL")
     return c
 
 
@@ -766,6 +773,11 @@ def puede_ir_por_dentro(prendas: list[dict[str, Any]]) -> bool:
     return "superior" in cats and "inferior" in cats and "vestido" not in cats
 
 
+def puede_abrochar(prendas: list[dict[str, Any]]) -> bool:
+    """La chaqueta, el abrigo o el polerón se puede mostrar abierto o abrochado."""
+    return any(p["categoria"] == "abrigo" for p in prendas)
+
+
 def orden_prueba(prendas: list[dict[str, Any]], por_dentro: bool = False) -> list[dict[str, Any]]:
     """Las prendas que el probador sabe poner, de la capa de abajo a la de arriba.
 
@@ -812,33 +824,70 @@ def prueba_en_cache(clave: str) -> dict[str, Any] | None:
         d.pop("medidas", None)
         d["ruta"] = str(base_dir() / "resultados" / r["archivo"])
         d["url"] = "/api/armario/archivo/resultados/" + r["archivo"]
+        d["urls"] = [d["url"]] + ["/api/armario/archivo/resultados/" + x for x in _lista(d.pop("extras", ""))
+                                  if (base_dir() / "resultados" / x).is_file()]
+        d["costo_usd"] = d.get("costo_usd")
         return d
     return None
 
 
-def guardar_prueba(clave: str, origen: str | Path, modelo: str, ya_guardada: bool = False) -> dict[str, Any]:
+def _lista(texto: str | None) -> list[str]:
+    try:
+        v = json.loads(texto or "[]")
+    except ValueError:
+        return []
+    return [str(x) for x in v if isinstance(x, str) and re.fullmatch(r"[\w.-]+", x)] if isinstance(v, list) else []
+
+
+def guardar_resultado(nombre: str, datos: bytes) -> str:
+    """Guarda una imagen generada en resultados/ (como JPEG) y devuelve el nombre del archivo."""
+    if not re.fullmatch(r"[\w-]+\.jpg", nombre):
+        raise ValueError("Nombre de archivo inválido.")
+    with Image.open(io.BytesIO(datos)) as im:
+        _plano(_achicar(ImageOps.exif_transpose(im), MAX_LADO_ORIGINAL)).save(
+            base_dir() / "resultados" / nombre, "JPEG", quality=92)
+    return nombre
+
+
+def prueba_por_archivo(archivo: str) -> dict[str, Any] | None:
+    with _conn() as c:
+        r = c.execute("SELECT clave FROM pruebas WHERE archivo = ?", (archivo,)).fetchone()
+    return prueba_en_cache(r["clave"]) if r else None
+
+
+def gasto_total_usd() -> float:
+    with _conn() as c:
+        r = c.execute("SELECT COALESCE(SUM(costo_usd), 0) AS t FROM pruebas").fetchone()
+    return round(float(r["t"] or 0), 6)
+
+
+def guardar_prueba(clave: str, origen: str | Path, modelo: str, ya_guardada: bool = False,
+                   costo_usd: float | None = None, extras: list[str] | None = None) -> dict[str, Any]:
     archivo = "prueba_%s.jpg" % clave
     if not ya_guardada:
         with Image.open(origen) as im:
             _plano(_achicar(ImageOps.exif_transpose(im), MAX_LADO_ORIGINAL)).save(
                 base_dir() / "resultados" / archivo, "JPEG", quality=92)
     with _conn() as c:
-        c.execute("INSERT OR REPLACE INTO pruebas (clave, archivo, modelo, creada) VALUES (?,?,?,?)",
-                  (clave, archivo, modelo, _ahora()))
+        c.execute("INSERT OR REPLACE INTO pruebas (clave, archivo, modelo, creada, costo_usd, extras) "
+                  "VALUES (?,?,?,?,?,?)", (clave, archivo, modelo, _ahora(), costo_usd, json.dumps(extras or [])))
     return prueba_en_cache(clave) or {}
 
 
 def guardar_outfit(nombre: str, prenda_ids: list[str], resultado: str = "",
-                   por_dentro: bool = False) -> dict[str, Any]:
+                   por_dentro: bool = False, abrochado: bool | None = None) -> dict[str, Any]:
+    """abrochado: True abrochada, False abierta, None como sale en la foto de la prenda."""
     prendas = [obtener_prenda(i) for i in prenda_ids]
     ids = [p["id"] for p in prendas]
     if not ids:
         raise ValueError("Un outfit necesita al menos una prenda.")
     oid = uuid.uuid4().hex[:12]
     with _conn() as c:
-        c.execute("INSERT INTO outfits (id, nombre, prendas, resultado, creado, por_dentro) VALUES (?,?,?,?,?,?)",
+        c.execute("INSERT INTO outfits (id, nombre, prendas, resultado, creado, por_dentro, abrochado) "
+                  "VALUES (?,?,?,?,?,?,?)",
                   (oid, (str(nombre or "").strip() or "Outfit")[:80], json.dumps(ids), resultado or "", _ahora(),
-                   1 if por_dentro and puede_ir_por_dentro(prendas) else 0))
+                   1 if por_dentro and puede_ir_por_dentro(prendas) else 0,
+                   None if abrochado is None or not puede_abrochar(prendas) else int(bool(abrochado))))
     return obtener_outfit(oid)
 
 
@@ -850,8 +899,13 @@ def obtener_outfit(oid: str) -> dict[str, Any]:
     d = dict(r)
     d["prendas"] = json.loads(d["prendas"] or "[]")
     d["por_dentro"] = bool(d.get("por_dentro"))
+    d["abrochado"] = None if d.get("abrochado") is None else bool(d["abrochado"])
     if d.get("resultado"):
         d["url"] = "/api/armario/archivo/resultados/" + d["resultado"]
+        p = prueba_por_archivo(d["resultado"])
+        d["urls"] = (p or {}).get("urls") or [d["url"]]
+        d["costo_usd"] = (p or {}).get("costo_usd")
+        d["modelo"] = (p or {}).get("modelo") or ""
     return d
 
 
@@ -980,4 +1034,31 @@ def estado() -> dict[str, Any]:
         "tipos_abajo": {k: {"nombre": v["nombre"], "largo": v["largo"]} for k, v in TIPOS_ABAJO.items()},
         "recorte_disponible": rembg_disponible(),
         "hf": estado_hf(),
+        "vista": vista_realista(),
     }
+
+
+# ─── motor de la vista realista ─────────────────────────────────────────────────────────────
+# "auto": con la generación de imágenes de RUFFS si hay una API key con el modelo; si no, Hugging Face.
+MOTORES = ("auto", "ruffs", "hf")
+MODELO_VISTA = "google/gemini-nano-banana-3"
+
+
+def vista_realista() -> dict[str, Any]:
+    motor = _config("vista_motor")
+    return {"motor": motor if motor in MOTORES else "auto",
+            "modelo": _config("vista_modelo") or MODELO_VISTA,
+            "gasto_total_usd": gasto_total_usd()}
+
+
+def poner_vista_realista(motor: str | None = None, modelo: str | None = None) -> dict[str, Any]:
+    if motor is not None:
+        if motor not in MOTORES:
+            raise ValueError("Motor desconocido: %r." % motor)
+        _set_config(vista_motor=motor)
+    if modelo is not None:
+        modelo = str(modelo).strip()
+        if not re.fullmatch(r"[\w.:/-]{3,120}", modelo):
+            raise ValueError("Modelo inválido.")
+        _set_config(vista_modelo=modelo)
+    return vista_realista()

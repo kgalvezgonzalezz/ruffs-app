@@ -29,10 +29,13 @@ def _png(color=(200, 30, 60), size=(60, 80), alpha=False) -> bytes:
 def A(tmp_path, monkeypatch):
     monkeypatch.setenv("RUFFS_ARMARIO_DIR", str(tmp_path / "armario"))
     monkeypatch.syspath_prepend(str(ROOT))
-    for m in ("mcp_servers.armario.server", "mcp_servers.armario.tryon", "mcp_servers.armario.store"):
+    for m in ("mcp_servers.armario.server", "mcp_servers.armario.tryon", "mcp_servers.armario.generador",
+              "mcp_servers.armario.store"):
         sys.modules.pop(m, None)
     store = importlib.import_module("mcp_servers.armario.store")
     tryon = importlib.import_module("mcp_servers.armario.tryon")
+    # sin API key de imágenes en las pruebas: el motor «auto» usa Hugging Face (falso, abajo)
+    monkeypatch.setattr(tryon.generador, "disponible", lambda modelo: (False, "sin API key en las pruebas"))
     monkeypatch.setattr(store, "rembg_disponible", lambda: False)
     llamadas = []
 
@@ -192,6 +195,11 @@ def test_api_del_armario(A):
                   files={"archivo": ("x.png", _png(), "image/png")}).status_code == 400
     prueba = c.post("/api/armario/probar", json={"prendas": [pid]}).json()
     assert "ruta" not in prueba and c.get(prueba["url"]).status_code == 200
+    # «Descargar»: el mismo archivo, como adjunto (así lo guardan también las apps de Android y de escritorio)
+    bajada = c.get(prueba["url"] + "?descargar=1")
+    assert bajada.status_code == 200 and bajada.headers["content-type"].startswith("image/")
+    assert bajada.headers["content-disposition"].startswith("attachment") and "RUFFS-armario-" in bajada.headers["content-disposition"]
+    assert "content-disposition" not in c.get(prueba["url"]).headers
     o = c.post("/api/armario/outfits", json={"nombre": "Domingo", "prendas": [pid],
                                             "resultado": prueba["url"].split("/")[-1]}).json()
     assert c.get("/api/armario/outfits").json()[0]["url"] == prueba["url"]
@@ -551,3 +559,148 @@ def test_tus_propios_spaces(A, monkeypatch):
     assert c.post("/api/armario/spaces", json={"rol": "leffa", "space": ""}).json()["spaces"] == {"kontext": "kev/Kontext"}
     html = (ROOT / "static" / "armario.html").read_text(encoding="utf-8")
     assert 'id="hf-spaces"' in html and "?duplicate=true" in html
+
+
+def test_vista_realista_sin_limite_de_45_s():
+    """La vista realista tarda minutos: el límite general de 45 s la cortaba la primera vez."""
+    import re
+    texto = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+    bloque = re.search(r"_TIMEOUT_EXEMPT_PREFIXES = \((.*?)\n\)", texto, re.S).group(1)
+    for ruta in ("/api/armario/probar", "/api/armario/prendas", "/api/armario/avatar", "/api/armario/chat"):
+        assert '"%s"' % ruta in bloque
+
+
+def test_chaqueta_abierta_o_abrochada(A, monkeypatch):
+    """Con chaqueta, abrigo o polerón, la vista realista la puede dejar abierta o abrochada (una pasada de
+    FLUX.1 Kontext); sin elegir queda como la viste el probador. Se guarda en el outfit y va en caché aparte.
+    Al poner accesorios con IA se le recuerda cómo va la polera y la chaqueta, para que no las cambie."""
+    store, tryon, vistos = A
+    polera = store.guardar_prenda(_png(), "Polera blanca", "polera")
+    bermuda = store.guardar_prenda(_png(), "Bermuda beige", "bermuda")
+    pantalon = store.guardar_prenda(_png(), "Pantalón burdeo", "pantalon")
+    chaqueta = store.guardar_prenda(_png(), "Blazer azul", "blazer")
+    reloj = store.guardar_prenda(_png(), "Reloj", "reloj")
+    assert store.puede_abrochar([polera, chaqueta]) and not store.puede_abrochar([polera, bermuda])
+    store.definir_avatar(_png((220, 200, 180), (90, 240)))
+    pedidos = []
+
+    class FalsoKontext:
+        def predict(self, imagen, prompt, *a, **k):
+            pedidos.append(prompt)
+            with Image.open(imagen) as im:
+                tam = im.size
+            salida = store.base_dir() / ("kontext_%d.png" % len(pedidos))
+            Image.new("RGB", tam, (0, 0, 200)).save(salida)
+            return str(salida)
+
+    import types
+    monkeypatch.setitem(sys.modules, "gradio_client", types.SimpleNamespace(handle_file=lambda x: x))
+    monkeypatch.setattr(tryon, "_cliente", lambda space: FalsoKontext())
+    ids = [polera["id"], bermuda["id"], chaqueta["id"]]
+    tal_cual = tryon.probar(ids, fondo_limpio=False)
+    assert tal_cual["abrochado"] is None and not pedidos
+    cerrada = tryon.probar(ids, fondo_limpio=False, abrochado=True)
+    assert cerrada["abrochado"] is True and len(pedidos) == 1 and "Kontext" in cerrada["modelo"]
+    assert pedidos[-1].startswith("Close the person's outer jacket") and "tuck" not in pedidos[-1].lower()
+    abierta = tryon.probar(ids, fondo_limpio=False, abrochado=False)
+    assert abierta["abrochado"] is False and pedidos[-1].startswith("Open the person's outer jacket")
+    assert len({tal_cual["clave"], cerrada["clave"], abierta["clave"]}) == 3
+    assert tryon.probar(ids, fondo_limpio=False, abrochado=True)["desde_cache"] and len(pedidos) == 2
+    # polera por dentro y chaqueta abrochada: una sola pasada con las dos cosas
+    tryon.probar(ids, fondo_limpio=False, abrochado=True, por_dentro=True)
+    assert len(pedidos) == 3 and "Tuck" in pedidos[-1] and "Close the person's outer jacket" in pedidos[-1]
+    # con pantalón largo va en la misma pasada que lo alarga
+    tryon.probar([polera["id"], pantalon["id"], chaqueta["id"]], fondo_limpio=False, abrochado=False)
+    assert len(pedidos) == 4 and "too short" in pedidos[-1] and "Open the person's outer jacket" in pedidos[-1]
+    # sin chaqueta no aplica
+    sin = tryon.probar([polera["id"], bermuda["id"]], fondo_limpio=False, abrochado=True)
+    assert sin["abrochado"] is None and len(pedidos) == 4
+
+    # accesorios con IA: se recuerda la polera por fuera y la chaqueta abierta
+    tryon.probar(ids + [reloj["id"]], fondo_limpio=False, abrochado=False, accesorios_ia=True)
+    assert "untucked" in pedidos[-1] and "jacket or coat still worn open" in pedidos[-1]
+    tryon.probar([polera["id"], bermuda["id"], reloj["id"]], fondo_limpio=False, por_dentro=True,
+                 accesorios_ia=True)
+    assert "still tucked" in pedidos[-1] and "jacket" not in pedidos[-1]
+
+    o = store.guardar_outfit("Oficina", ids, abrochado=True)
+    assert store.obtener_outfit(o["id"])["abrochado"] is True
+    assert store.guardar_outfit("Abierta", ids, abrochado=False)["abrochado"] is False
+    assert store.guardar_outfit("Como en la foto", ids)["abrochado"] is None
+    assert store.guardar_outfit("Sin chaqueta", [polera["id"]], abrochado=True)["abrochado"] is None
+
+
+def test_vista_realista_con_la_generacion_de_imagenes(A, monkeypatch):
+    """Con una API key de imágenes, la vista realista se hace de una pasada con todas las prendas: 2 poses,
+    con lo que costó (se guarda y queda en el outfit). Las instrucciones dicen cómo va la polera y la
+    chaqueta. Sin saldo, un mensaje claro; con «auto» y sin key, Hugging Face."""
+    store, tryon, vistos = A
+    gen = tryon.generador
+    polera = store.guardar_prenda(_png(), "Polera rayas", "polera")
+    pantalon = store.guardar_prenda(_png(), "Pantalón negro", "pantalon")
+    chaqueta = store.guardar_prenda(_png(), "Bomber café", "chaqueta")
+    cinturon = store.guardar_prenda(_png(), "Cinturón cognac", "cinturon")
+    reloj = store.guardar_prenda(_png(), "Reloj café", "reloj")
+    store.definir_avatar(_png((220, 200, 180), (90, 240)))
+    ids = [chaqueta["id"], reloj["id"], polera["id"], pantalon["id"], cinturon["id"]]
+    pedidos = []
+
+    async def falso_editar(prompt, imagenes, modelo, proporcion):
+        pedidos.append({"prompt": prompt, "n": len(imagenes), "modelo": modelo, "proporcion": proporcion})
+        buf = io.BytesIO()
+        Image.new("RGB", (60, 90), (len(pedidos) * 40, 0, 0)).save(buf, "PNG")
+        return buf.getvalue(), modelo, 0.05
+
+    monkeypatch.setattr(gen, "disponible", lambda modelo: (True, ""))
+    monkeypatch.setattr(gen, "_editar", falso_editar)
+    r = tryon.probar(ids, por_dentro=False, abrochado=False)
+    assert r["motor"] == "ruffs" and not vistos and len(pedidos) == 2 and len(r["urls"]) == 2
+    assert abs(r["costo_usd"] - 0.10) < 1e-9 and r["modelo"] == "Nano Banana 3" and not r["desde_cache"]
+    assert all(p["n"] == 6 and p["modelo"] == "google/gemini-nano-banana-3" for p in pedidos)
+    pr = pedidos[0]["prompt"]
+    assert "untucked" in pr and "worn open" in pr and "one shoe on each foot" not in pr     # no hay zapatos
+    assert "left wrist" in pr and "image 2: «Pantalón negro»" in pr                          # de abajo hacia arriba
+    assert pedidos[0]["prompt"] != pedidos[1]["prompt"]                                       # dos poses distintas
+    assert all((store.base_dir() / "resultados" / u.rsplit("/", 1)[1]).is_file() for u in r["urls"])
+    # la misma combinación sale de la caché, sin volver a cobrar
+    again = tryon.probar(ids, por_dentro=False, abrochado=False)
+    assert again["desde_cache"] and len(pedidos) == 2 and again["urls"] == r["urls"] and again["costo_usd"] == r["costo_usd"]
+    # por dentro y abrochada: otra foto, con esas instrucciones
+    otra = tryon.probar(ids, por_dentro=True, abrochado=True)
+    assert len(pedidos) == 4 and "neatly tucked" in pedidos[-1]["prompt"] and "closed" in pedidos[-1]["prompt"]
+    assert "buckle is visible" in pedidos[-1]["prompt"] and otra["clave"] != r["clave"]
+    assert abs(store.gasto_total_usd() - 0.20) < 1e-9 and abs(store.vista_realista()["gasto_total_usd"] - 0.20) < 1e-9
+    # el outfit guarda las poses y lo que costó
+    o = store.guardar_outfit("Bomber", ids, r["url"].rsplit("/", 1)[1], abrochado=False)
+    assert o["urls"] == r["urls"] and abs(o["costo_usd"] - 0.10) < 1e-9
+
+    # una pose falla: sale la otra, con aviso
+    async def a_medias(prompt, imagenes, modelo, proporcion):
+        if "walking" in prompt:
+            raise RuntimeError("El proveedor respondió 500: error")
+        return await falso_editar(prompt, imagenes, modelo, proporcion)
+    monkeypatch.setattr(gen, "_editar", a_medias)
+    media = tryon.probar([polera["id"], pantalon["id"]], usar_cache=False)
+    assert len(media["urls"]) == 1 and "1 de 2" in media["aviso"]
+
+    # sin saldo: mensaje claro
+    async def sin_saldo(*a):
+        raise RuntimeError("El proveedor respondió 402: This request would exceed your available credits")
+    monkeypatch.setattr(gen, "_editar", sin_saldo)
+    with pytest.raises(tryon.ErrorProbador, match="saldo"):
+        tryon.probar([polera["id"]], usar_cache=False)
+
+    # motor elegido: Hugging Face aunque haya key; «ruffs» sin key → error; «auto» sin key → Hugging Face
+    store.poner_vista_realista(motor="hf")
+    vistos.clear()
+    hf = tryon.probar([polera["id"]], fondo_limpio=False)
+    assert hf["motor"] == "hf" and vistos == ["upper_body"] and hf["costo_usd"] == 0
+    store.poner_vista_realista(motor="ruffs", modelo="google/gemini-3.1-flash-lite-image")
+    assert store.vista_realista()["modelo"] == "google/gemini-3.1-flash-lite-image"
+    monkeypatch.setattr(gen, "disponible", lambda modelo: (False, "No encontré un modelo de imágenes."))
+    with pytest.raises(tryon.ErrorProbador, match="generación de imágenes"):
+        tryon.probar([polera["id"]])
+    store.poner_vista_realista(motor="auto")
+    assert tryon.probar([polera["id"]], fondo_limpio=False)["motor"] == "hf"
+    with pytest.raises(ValueError):
+        store.poner_vista_realista(motor="otro")
