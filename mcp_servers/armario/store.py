@@ -62,6 +62,23 @@ CATEGORIAS: dict[str, dict[str, Any]] = {
 }
 LADOS = ("izquierda", "derecha")   # del avatar: su mano izquierda sale a la derecha de la foto
 
+# La parte de abajo se divide en tipos: el probador los viste igual (Leffa, lower_body), pero los
+# largos (pantalón, calza) se alargan después hasta los tobillos con FLUX.1 Kontext, porque Leffa
+# tiende a dejarlos a la altura de la rodilla.
+TIPOS_ABAJO: dict[str, dict[str, Any]] = {
+    "pantalon": {"nombre": "Pantalón", "largo": True, "en": "full-length trousers"},
+    "bermuda": {"nombre": "Bermuda / short", "largo": False, "en": "shorts"},
+    "falda": {"nombre": "Falda", "largo": False, "en": "skirt"},
+    "calza": {"nombre": "Calza / leggings", "largo": True, "en": "full-length leggings"},
+}
+_ALIAS_TIPO = {   # lo más específico primero
+    "calza": ("calza", "calzas", "leggings", "legging", "malla", "jegging", "tights"),
+    "falda": ("falda", "faldas", "minifalda", "pollera", "skirt", "skort"),
+    "bermuda": ("bermuda", "bermudas", "short", "shorts", "pantaloneta", "pantalon corto", "pantalones cortos"),
+    "pantalon": ("pantalon", "pantalones", "jeans", "jean", "buzo", "jogger", "chino", "cargo", "pants",
+                 "trousers", "palazzo", "culotte"),
+}
+
 # El orden importa: lo más específico primero («chaleco de abrigo» antes que «chaleco»).
 _ALIAS = {
     "abrigo": ("chaqueta", "casaca", "parka", "abrigo", "cortaviento", "blazer", "chamarra", "campera",
@@ -137,6 +154,8 @@ def _conn() -> sqlite3.Connection:
     columnas = {r[1] for r in c.execute("PRAGMA table_info(prendas)")}
     if "lado" not in columnas:                      # bases creadas antes de los accesorios
         c.execute("ALTER TABLE prendas ADD COLUMN lado TEXT DEFAULT ''")
+    if "tipo" not in columnas:                      # bases de antes de separar pantalón, bermuda, falda…
+        c.execute("ALTER TABLE prendas ADD COLUMN tipo TEXT DEFAULT ''")
     if "medidas" not in {r[1] for r in c.execute("PRAGMA table_info(pruebas)")}:
         c.execute("ALTER TABLE pruebas ADD COLUMN medidas TEXT DEFAULT ''")
     if "por_dentro" not in {r[1] for r in c.execute("PRAGMA table_info(outfits)")}:
@@ -167,6 +186,31 @@ def normalizar_categoria(valor: str) -> str:
     raise ValueError(
         "Categoría desconocida: %r. Usa una de: %s." % (valor, ", ".join(CATEGORIAS))
     )
+
+
+def adivinar_tipo(*textos: str) -> str:
+    """Tipo de la parte de abajo según el nombre o la categoría escrita («Bermuda de lino» → bermuda)."""
+    v = _sin_tildes(" ".join(str(t or "") for t in textos).lower())
+    for tipo, alias in _ALIAS_TIPO.items():
+        if any(re.search(r"\b%s\b" % re.escape(_sin_tildes(a)), v) for a in alias):
+            return tipo
+    return "pantalon"
+
+
+def normalizar_tipo(valor: str) -> str:
+    v = _sin_tildes(str(valor or "").strip().lower())
+    if not v:
+        return ""
+    if v in TIPOS_ABAJO:
+        return v
+    for tipo, alias in _ALIAS_TIPO.items():
+        if v in (_sin_tildes(a) for a in alias):
+            return tipo
+    raise ValueError("Tipo desconocido: %r. Usa uno de: %s." % (valor, ", ".join(TIPOS_ABAJO)))
+
+
+def es_largo(prenda: dict[str, Any]) -> bool:
+    return prenda.get("categoria") == "inferior" and TIPOS_ABAJO.get(prenda.get("tipo") or "", {}).get("largo", False)
 
 
 def normalizar_lado(categoria: str, lado: str = "") -> str:
@@ -301,16 +345,28 @@ def _prenda_dict(r: sqlite3.Row) -> dict[str, Any]:
     d["probable"] = bool(cat.get("tryon"))
     d["grupo"] = cat.get("grupo", "accesorios")
     d["lado"] = d.get("lado") or cat.get("lado") or ""
+    if d["categoria"] == "inferior":
+        d["tipo"] = d.get("tipo") if d.get("tipo") in TIPOS_ABAJO else adivinar_tipo(d.get("nombre", ""))
+        d["nombre_categoria"] = TIPOS_ABAJO[d["tipo"]]["nombre"]
+    else:
+        d["tipo"] = ""
+        d["nombre_categoria"] = cat.get("nombre", d["categoria"])
     d["url"] = "/api/armario/archivo/prendas/" + (d.get("recorte") or d["original"])
     d["url_original"] = "/api/armario/archivo/prendas/" + d["original"]
     return d
 
 
 def guardar_prenda(datos: bytes, nombre: str, categoria: str, color: str = "", notas: str = "",
-                   recortar: bool = True, lado: str = "") -> dict[str, Any]:
+                   recortar: bool = True, lado: str = "", tipo: str = "") -> dict[str, Any]:
     cat = normalizar_categoria(categoria)
     lado = normalizar_lado(cat, lado)
-    nombre = (str(nombre or "").strip() or CATEGORIAS[cat]["nombre"])[:80]
+    if cat == "inferior":     # «pantalón», «bermuda»… como categoría, o el tipo aparte
+        tipo = normalizar_tipo(tipo) or (normalizar_tipo(categoria) if _sin_tildes(str(categoria).lower()) in
+                                         {_sin_tildes(a) for al in _ALIAS_TIPO.values() for a in al} | set(TIPOS_ABAJO)
+                                         else adivinar_tipo(nombre))
+    else:
+        tipo = ""
+    nombre = (str(nombre or "").strip() or (TIPOS_ABAJO[tipo]["nombre"] if tipo else CATEGORIAS[cat]["nombre"]))[:80]
     im = _abrir_imagen(datos)
     pid = uuid.uuid4().hex[:12]
     carpeta = base_dir() / "prendas"
@@ -327,10 +383,10 @@ def guardar_prenda(datos: bytes, nombre: str, categoria: str, color: str = "", n
         _achicar(rec, MAX_LADO_RECORTE).save(carpeta / recorte, "PNG", optimize=True)
     with _conn() as c:
         c.execute(
-            "INSERT INTO prendas (id, nombre, categoria, color, notas, original, recorte, huella, ajuste, creada, lado)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO prendas (id, nombre, categoria, color, notas, original, recorte, huella, ajuste, creada, lado, tipo)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (pid, nombre, cat, str(color or "")[:40], str(notas or "")[:300], original, recorte,
-             _huella(datos), "{}", _ahora(), lado),
+             _huella(datos), "{}", _ahora(), lado, tipo),
         )
     return obtener_prenda(pid)
 
@@ -356,11 +412,19 @@ def listar_prendas(categoria: str = "") -> list[dict[str, Any]]:
 def actualizar_prenda(pid: str, **campos: Any) -> dict[str, Any]:
     actual = obtener_prenda(pid)
     sets, vals = [], []
-    for k in ("nombre", "categoria", "color", "notas", "ajuste", "lado"):
+    if campos.get("categoria") and not campos.get("tipo") and normalizar_categoria(campos["categoria"]) == "inferior":
+        crudo = _sin_tildes(str(campos["categoria"]).lower())
+        if crudo in {_sin_tildes(a) for al in _ALIAS_TIPO.values() for a in al} | set(TIPOS_ABAJO):
+            campos = {**campos, "tipo": crudo}          # «categoria: bermuda» también cambia el tipo
+    for k in ("nombre", "categoria", "color", "notas", "ajuste", "lado", "tipo"):
         if k not in campos or campos[k] is None:
             continue
         v = campos[k]
-        if k == "categoria":
+        if k == "tipo":
+            if normalizar_categoria(campos.get("categoria") or actual["categoria"]) != "inferior":
+                continue
+            v = normalizar_tipo(v) or "pantalon"
+        elif k == "categoria":
             v = normalizar_categoria(v)
         elif k == "lado":
             v = normalizar_lado(normalizar_categoria(campos.get("categoria") or actual["categoria"]), v)
@@ -845,13 +909,63 @@ def borrar_hf() -> None:
     _set_config(hf_token="", hf_cuenta="")
 
 
+# ─── tus propios Spaces (duplicados privados): las fotos no van a Spaces de terceros ──
+
+SPACES_PUBLICOS = {
+    "leffa": "franciszzj/Leffa",
+    "kontext": "black-forest-labs/FLUX.1-Kontext-Dev",
+    "idm": "yisol/IDM-VTON",
+}
+_RE_SPACE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
+
+
+def normalizar_space(valor: str) -> str:
+    """«usuario/Leffa», o la dirección https://huggingface.co/spaces/usuario/Leffa."""
+    v = str(valor or "").strip().rstrip("/")
+    v = re.sub(r"^https?://(www\.)?huggingface\.co/spaces/", "", v)
+    v = re.sub(r"^https?://([a-z0-9-]+)-([a-z0-9-]+)\.hf\.space$", r"\1/\2", v)
+    if not _RE_SPACE.match(v):
+        raise ValueError("Escribe el Space como usuario/nombre (por ejemplo realproska/Leffa).")
+    return v
+
+
+def spaces_propios() -> dict[str, str]:
+    return {rol: _config("space_" + rol) for rol in SPACES_PUBLICOS if _config("space_" + rol)}
+
+
+def guardar_space(rol: str, space: str) -> None:
+    if rol not in SPACES_PUBLICOS:
+        raise ValueError("Rol desconocido: %r." % rol)
+    _set_config(**{"space_" + rol: normalizar_space(space) if space else ""})
+
+
+def solo_mis_spaces() -> bool:
+    """Con tus Spaces configurados, por defecto no se usa ningún Space público."""
+    v = _config("solo_mis_spaces")
+    return bool(spaces_propios()) if v == "" else v == "1"
+
+
+def poner_solo_mis_spaces(si: bool) -> None:
+    _set_config(solo_mis_spaces="1" if si else "0")
+
+
+def space_de(rol: str) -> tuple[str, bool]:
+    """(Space a usar, si es tuyo). Variable de entorno > tu Space > el público."""
+    env = os.environ.get("RUFFS_ARMARIO_" + rol.upper(), "").strip()
+    if env:
+        return env, True
+    propio = _config("space_" + rol)
+    return (propio, True) if propio else (SPACES_PUBLICOS[rol], False)
+
+
 def estado_hf() -> dict[str, Any]:
     """Si hay cuenta conectada y de dónde viene, sin mostrar el token."""
+    extra = {"spaces": spaces_propios(), "solo_mis_spaces": solo_mis_spaces(), "publicos": SPACES_PUBLICOS}
     if (os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN") or "").strip():
-        return {"conectado": True, "origen": "env", "cuenta": ""}
+        return {"conectado": True, "origen": "env", "cuenta": "", **extra}
     if hf_token():
-        return {"conectado": True, "origen": "ruffs", "cuenta": _config("hf_cuenta")}
-    return {"conectado": False, "origen": "", "cuenta": ""}
+        return {"conectado": True, "origen": "ruffs", "cuenta": _config("hf_cuenta"), **extra}
+    return {"conectado": False, "origen": "", "cuenta": "", **extra}
 
 
 def estado() -> dict[str, Any]:
@@ -863,6 +977,7 @@ def estado() -> dict[str, Any]:
                            "grupo": v["grupo"], "lado": v.get("lado") or "",
                            "requiere": v.get("requiere") or ""}
                        for k, v in CATEGORIAS.items()},
+        "tipos_abajo": {k: {"nombre": v["nombre"], "largo": v["largo"]} for k, v in TIPOS_ABAJO.items()},
         "recorte_disponible": rembg_disponible(),
         "hf": estado_hf(),
     }

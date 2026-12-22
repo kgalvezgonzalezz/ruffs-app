@@ -44,6 +44,11 @@ def A(tmp_path, monkeypatch):
 
     monkeypatch.setattr(tryon, "_leffa", falso_leffa)
     monkeypatch.setattr(tryon, "disponible", lambda: True)
+
+    def sin_red(space):
+        raise RuntimeError("sin red en las pruebas: %s" % space)
+
+    monkeypatch.setattr(tryon, "_cliente", sin_red)
     return store, tryon, llamadas
 
 
@@ -126,7 +131,7 @@ def test_probar_por_capas_y_cache(A):
         tryon.probar([])
     store.definir_avatar(_png((220, 200, 180), (90, 240)))
     arriba = store.guardar_prenda(_png(), "Polera", "superior")
-    abajo = store.guardar_prenda(_png((20, 20, 90)), "Pantalón", "inferior")
+    abajo = store.guardar_prenda(_png((20, 20, 90)), "Short azul", "inferior")   # corto: sin retoque
     zapas = store.guardar_prenda(_png((250, 250, 250)), "Zapatillas", "calzado")
     reloj = store.guardar_prenda(_png((30, 30, 30), alpha=True), "Reloj negro", "reloj", lado="derecha")
     assert reloj["lado"] == "derecha"
@@ -281,7 +286,7 @@ def test_polera_por_dentro_o_por_fuera(A, monkeypatch):
     store, tryon, vistos = A
     from mcp_servers.armario import estilistas as est
     camisa = store.guardar_prenda(_png(), "Camisa blanca", "camisa")
-    chino = store.guardar_prenda(_png(), "Pantalón chino", "pantalon")
+    chino = store.guardar_prenda(_png(), "Falda beige", "falda")
     chaqueta = store.guardar_prenda(_png(), "Blazer azul", "blazer")
     prendas = [chaqueta, chino, camisa]
     cat = lambda orden: [p["categoria"] for p in orden]
@@ -313,6 +318,7 @@ def test_polera_por_dentro_o_por_fuera(A, monkeypatch):
     dentro = tryon.probar([camisa["id"], chino["id"]], fondo_limpio=False, por_dentro=True)
     assert vistos == ["upper_body", "lower_body"] and dentro["por_dentro"] is True
     assert len(pedidos) == 1 and "tuck" in pedidos[0].lower() and "Kontext" in dentro["modelo"]
+    assert "too short" not in pedidos[0]                     # una falda no se alarga
     assert dentro["clave"] != fuera["clave"] and not dentro["aviso"]
     vistos.clear()
     assert tryon.probar([camisa["id"], chino["id"]], fondo_limpio=False, por_dentro=True)["desde_cache"]
@@ -384,11 +390,12 @@ def test_cuenta_hugging_face_desde_ruffs(A, monkeypatch):
     app.include_router(rutas.setup_armario_routes())
     c = TestClient(app)
     token = "hf_" + "A1b2C3d4" * 4
-    assert c.get("/api/armario/hf").json() == {"conectado": False, "origen": "", "cuenta": ""}
+    base = lambda d: {k: d[k] for k in ("conectado", "origen", "cuenta")}
+    assert base(c.get("/api/armario/hf").json()) == {"conectado": False, "origen": "", "cuenta": ""}
     assert c.post("/api/armario/hf", json={"token": "hola"}).status_code == 400 and not vistos
     assert c.post("/api/armario/hf", json={"token": "hf_" + "x" * 30 + "malo"}).status_code == 400
     r = c.post("/api/armario/hf", json={"token": "  " + token + " "})
-    assert r.status_code == 200 and r.json() == {"conectado": True, "origen": "ruffs", "cuenta": "kev-prueba"}
+    assert r.status_code == 200 and base(r.json()) == {"conectado": True, "origen": "ruffs", "cuenta": "kev-prueba"}
     assert token not in json.dumps(c.get("/api/armario/estado").json())       # el token no vuelve al navegador
     crudo = sqlite3.connect(store.base_dir() / "armario.db").execute(
         "SELECT valor FROM config WHERE clave = 'hf_token'").fetchone()[0]
@@ -402,3 +409,145 @@ def test_cuenta_hugging_face_desde_ruffs(A, monkeypatch):
     html = (ROOT / "static" / "armario.html").read_text(encoding="utf-8")
     assert 'id="modal-hf"' in html and "huggingface.co/settings/tokens/new?tokenType=read" in html
     assert 'id="set-hf-card"' in (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+
+
+def test_pantalon_bermuda_falda_y_calza(A, monkeypatch):
+    """«Parte de abajo» se divide en pantalón, bermuda/short, falda y calza. Los largos (pantalón, calza)
+    los termina FLUX.1 Kontext con la prenda de referencia, porque Leffa los deja a la altura de la rodilla."""
+    store, tryon, llamadas = A
+    cases = {
+        ("Pantalón marrón", "inferior"): "pantalon", ("Bermuda de lino", "inferior"): "bermuda",
+        ("Lo que sea", "bermuda"): "bermuda", ("Jeans", "parte de abajo"): "pantalon",
+        ("Pollera plisada", "inferior"): "falda", ("Calzas negras", "inferior"): "calza",
+        ("Short deportivo", "pantalon corto"): "bermuda", ("Prenda", "falda"): "falda",
+    }
+    for (nombre, cat), tipo in cases.items():
+        p = store.guardar_prenda(_png(), nombre, cat)
+        assert p["categoria"] == "inferior" and p["tipo"] == tipo, (nombre, cat, p["tipo"])
+    sin_nombre = store.guardar_prenda(_png(), "", "calza")
+    assert sin_nombre["nombre"] == "Calza / leggings" and sin_nombre["nombre_categoria"] == "Calza / leggings"
+    polera = store.guardar_prenda(_png(), "Polera", "polera")
+    assert polera["tipo"] == "" and polera["nombre_categoria"] == "Polera / camisa"
+    # bases de antes: sin tipo guardado, se adivina por el nombre
+    vieja = store.guardar_prenda(_png(), "Bermuda vieja", "inferior")
+    with store._conn() as c:
+        c.execute("UPDATE prendas SET tipo = '' WHERE id = ?", (vieja["id"],))
+    assert store.obtener_prenda(vieja["id"])["tipo"] == "bermuda"
+    # cambiar el tipo
+    pant = store.guardar_prenda(_png(), "Pantalón marrón", "inferior")
+    assert store.actualizar_prenda(pant["id"], tipo="bermuda")["tipo"] == "bermuda"
+    assert store.actualizar_prenda(pant["id"], categoria="calza")["tipo"] == "calza"
+    assert store.actualizar_prenda(pant["id"], tipo="pantalon")["tipo"] == "pantalon"
+    assert store.actualizar_prenda(polera["id"], tipo="falda")["tipo"] == ""
+    with pytest.raises(ValueError):
+        store.actualizar_prenda(pant["id"], tipo="capa")
+    assert store.estado()["tipos_abajo"]["pantalon"]["largo"] is True
+    assert store.estado()["tipos_abajo"]["bermuda"]["largo"] is False
+
+    store.definir_avatar(_png((220, 200, 180), (90, 240)))
+    pedidos = []
+
+    class FalsoKontext:
+        def predict(self, imagen, prompt, *a, **k):
+            pedidos.append((imagen, prompt))
+            with Image.open(imagen) as im:
+                ancho = im.size
+            salida = store.base_dir() / ("kontext_%d.png" % len(pedidos))
+            Image.new("RGB", ancho, (0, 0, 200)).save(salida)
+            return str(salida)
+
+    import types
+    monkeypatch.setitem(sys.modules, "gradio_client", types.SimpleNamespace(handle_file=lambda x: x))
+    monkeypatch.setattr(tryon, "_cliente", lambda space: FalsoKontext())
+    corto = tryon.probar([polera["id"], vieja["id"]], fondo_limpio=False)
+    assert not pedidos and "Kontext" not in corto["modelo"]           # la bermuda queda como la viste Leffa
+    largo = tryon.probar([polera["id"], pant["id"]], fondo_limpio=False)
+    assert len(pedidos) == 1 and "Kontext" in largo["modelo"] and not largo["aviso"]
+    entrada, prompt = pedidos[0]
+    assert "full-length trousers" in prompt and "ankles" in prompt and "tucked" not in prompt
+    with Image.open(largo["ruta"]) as im:
+        alto_w, alto_h = im.size
+    assert alto_w < alto_h                                            # se recortó el panel de referencia
+    assert tryon.probar([polera["id"], pant["id"]], fondo_limpio=False)["desde_cache"] and len(pedidos) == 1
+    dentro = tryon.probar([polera["id"], pant["id"]], fondo_limpio=False, por_dentro=True)
+    assert len(pedidos) == 2 and "tucked into the waistband" in pedidos[1][1]   # una sola pasada para ambas
+    store.actualizar_prenda(pant["id"], tipo="bermuda")
+    tryon.probar([polera["id"], pant["id"]], fondo_limpio=False)
+    assert len(pedidos) == 2                                          # ahora es corto: sin alargar
+    js = (ROOT / "static" / "js" / "armario.js").read_text(encoding="utf-8")
+    assert "ORDEN_TIPOS = ['pantalon', 'bermuda', 'falda', 'calza']" in js and "cambiarTipo" in js
+    assert 'id="btn-tipo"' in (ROOT / "static" / "armario.html").read_text(encoding="utf-8")
+
+
+def test_tus_propios_spaces(A, monkeypatch):
+    """Con tus Spaces (duplicados privados) las fotos no van a Spaces de terceros; RUFFS revisa que el
+    Space sea tuyo, privado y con GPU, y con «solo mis Spaces» nunca usa uno público."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    store, tryon, _ = A
+    for v in ("HF_TOKEN", "HUGGINGFACE_TOKEN", "RUFFS_ARMARIO_LEFFA", "RUFFS_ARMARIO_KONTEXT", "RUFFS_ARMARIO_IDM"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    assert store.normalizar_space("https://huggingface.co/spaces/kev/Leffa/") == "kev/Leffa"
+    assert store.normalizar_space("https://kev-leffa.hf.space") == "kev/leffa"
+    with pytest.raises(ValueError):
+        store.normalizar_space("Leffa")
+    assert store.space_de("leffa") == ("franciszzj/Leffa", False) and store.solo_mis_spaces() is False
+
+    sys.modules.pop("routes.armario_routes", None)
+    rutas = importlib.import_module("routes.armario_routes")
+    app = FastAPI()
+    app.include_router(rutas.setup_armario_routes())
+    c = TestClient(app)
+    assert c.post("/api/armario/spaces", json={"rol": "leffa", "space": "kev/Leffa"}).status_code == 400   # sin cuenta
+    store.guardar_hf("hf_" + "A1b2C3d4" * 4, "kev")
+    respuestas = {
+        "kev/Leffa": {"author": "kev", "private": True, "runtime": {"stage": "RUNNING", "hardware": {"current": "zero-a10g"}}},
+        "kev/Kontext": {"author": "kev", "private": False, "runtime": {"stage": "RUNNING", "hardware": {"current": "cpu-basic"}}},
+    }
+
+    class Resp:
+        def __init__(self, d):
+            self.status_code, self._d, self.content = (200, d, b"x") if d else (404, {}, b"")
+
+        def json(self):
+            return self._d
+
+    import httpx
+    monkeypatch.setattr(httpx, "get", lambda url, **k: Resp(respuestas.get(url.rsplit("/spaces/", 1)[1])))
+    ok = c.post("/api/armario/spaces", json={"rol": "leffa", "space": "https://huggingface.co/spaces/kev/Leffa"}).json()
+    assert ok["revision"]["avisos"] == [] and ok["spaces"] == {"leffa": "kev/Leffa"} and ok["solo_mis_spaces"] is True
+    mal = c.post("/api/armario/spaces", json={"rol": "kontext", "space": "kev/Kontext"}).json()
+    assert any("público" in a for a in mal["revision"]["avisos"]) and any("sin GPU" in a for a in mal["revision"]["avisos"])
+    assert c.post("/api/armario/spaces", json={"rol": "kontext", "space": "otro/NoExiste"}).status_code == 400
+    respuestas["ajeno/Leffa"] = {"author": "ajeno", "private": False, "runtime": {"hardware": {"current": "zero-a10g"}}}
+    r = c.post("/api/armario/spaces", json={"rol": "leffa", "space": "ajeno/Leffa"})
+    assert r.status_code == 400 and "no de tu cuenta" in r.json()["detail"]      # de otro: no se guarda
+    assert store.space_de("leffa") == ("kev/Leffa", True)
+
+    usados = []
+
+    class Falso:
+        def __init__(self, space):
+            self.space = space
+
+        def predict(self, *a, **k):
+            usados.append(self.space)
+            if self.space == "kev/Leffa" and k.get("api_name") == "/romper":
+                raise RuntimeError("dormido")
+            return "ok"
+
+    monkeypatch.setattr(tryon, "_cliente", lambda space: Falso(space))
+    assert tryon._predict("leffa", 1, api_name="/x") == "ok" and usados == ["kev/Leffa"]
+    with pytest.raises(tryon.ErrorProbador, match="no tienes tu propio Space de IDM"):
+        tryon._predict("idm", 1, api_name="/x")                      # solo mis Spaces: el público no se toca
+    with pytest.raises(RuntimeError):
+        tryon._predict("leffa", api_name="/romper")                   # tu Space falló y no hay respaldo
+    assert usados.count("franciszzj/Leffa") == 0
+    assert c.post("/api/armario/spaces/solo", json={"solo": False}).json()["solo_mis_spaces"] is False
+    assert tryon._predict("leffa", api_name="/romper") == "ok" and usados[-1] == "franciszzj/Leffa"   # respaldo permitido
+    assert tryon._predict("idm", 1, api_name="/x") == "ok" and usados[-1] == "yisol/IDM-VTON"
+    assert c.post("/api/armario/spaces", json={"rol": "leffa", "space": ""}).json()["spaces"] == {"kontext": "kev/Kontext"}
+    html = (ROOT / "static" / "armario.html").read_text(encoding="utf-8")
+    assert 'id="hf-spaces"' in html and "?duplicate=true" in html

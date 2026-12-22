@@ -56,6 +56,7 @@
         <button class="chip-icono" type="button" data-ajuste="izq" title="Girar a la izquierda">⟲</button>
         <button class="chip-icono" type="button" data-ajuste="der" title="Girar a la derecha">⟳</button>
         <button class="chip-icono" type="button" data-ajuste="mano" id="btn-mano" title="Cambiar de mano" hidden>⇄</button>
+        <button class="chip-icono" type="button" data-ajuste="tipo" id="btn-tipo" title="Cambiar el tipo (pantalón, bermuda, falda, calza)" hidden>👖</button>
         <button class="chip-icono" type="button" data-ajuste="reset" title="Posición original">↺</button>
         <button class="chip-icono peligro" type="button" data-ajuste="quitar" title="Quitármela">✕</button>
       </div>
@@ -192,6 +193,27 @@
         <p class="hf-cuenta">✓ Conectado como <b id="hf-nombre"></b></p>
         <p class="nota" id="hf-nota-env" hidden>Este token viene del archivo .env de RUFFS (HF_TOKEN). Para cambiarlo, edita ese archivo.</p>
         <p class="nota">¿Se te acaba seguido? Con <a href="https://huggingface.co/pro" target="_blank" rel="noopener">Hugging Face PRO</a> (US$9 al mes) tienes 8 veces más cuota y prioridad en la fila.</p>
+        <div class="spaces" id="hf-spaces">
+          <h3>Tus propios Spaces <span>(más privado)</span></h3>
+          <p class="nota">Hoy tus fotos van a Spaces públicos de otras personas. Si duplicas cada uno en tu cuenta y lo dejas <b>privado</b> y con hardware <b>ZeroGPU</b>, tus fotos van solo a los tuyos. Una cuenta gratis puede tener 2 Spaces con ZeroGPU cuando cumple 30 días; con PRO, más.</p>
+          <ol class="pasos">
+            <li>Toca «Duplicar ↗», elige <b>Private</b> y el hardware <b>ZeroGPU</b>.</li>
+            <li>Para FLUX.1 Kontext, acepta antes su <a href="https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev" target="_blank" rel="noopener">licencia</a> y, al duplicar, agrega el secreto <code>HF_TOKEN</code> con tu token.</li>
+            <li>Pega aquí el nombre de tu Space y toca «Guardar»: RUFFS revisa que sea tuyo, privado y con GPU.</li>
+          </ol>
+          <div class="space-fila" data-rol="leffa">
+            <div class="space-cabeza"><b>Leffa</b><span> · viste la ropa</span><a href="https://huggingface.co/spaces/franciszzj/Leffa?duplicate=true" target="_blank" rel="noopener">Duplicar ↗</a></div>
+            <div class="space-campo"><input type="text" placeholder="tu-usuario/Leffa" spellcheck="false" autocapitalize="off" maxlength="200" aria-label="Tu Space de Leffa"><button class="boton fantasma" type="button" data-guardar-space>Guardar</button></div>
+            <p class="nota space-estado"></p>
+          </div>
+          <div class="space-fila" data-rol="kontext">
+            <div class="space-cabeza"><b>FLUX.1 Kontext</b><span> · accesorios, pantalón largo y polera por dentro</span><a href="https://huggingface.co/spaces/black-forest-labs/FLUX.1-Kontext-Dev?duplicate=true" target="_blank" rel="noopener">Duplicar ↗</a></div>
+            <div class="space-campo"><input type="text" placeholder="tu-usuario/FLUX.1-Kontext-Dev" spellcheck="false" autocapitalize="off" maxlength="200" aria-label="Tu Space de FLUX.1 Kontext"><button class="boton fantasma" type="button" data-guardar-space>Guardar</button></div>
+            <p class="nota space-estado"></p>
+          </div>
+          <label class="casilla"><input type="checkbox" id="hf-solo"> Usar solo mis Spaces: nunca enviar mis fotos a un Space público</label>
+          <p class="nota">Con esto activado, lo que no tenga Space propio no se usa (por ejemplo, IDM-VTON como respaldo de Leffa).</p>
+        </div>
       </div>
       <div class="modal-acciones">
         <button class="boton fantasma" type="button" id="hf-borrar" hidden>Desconectar</button>

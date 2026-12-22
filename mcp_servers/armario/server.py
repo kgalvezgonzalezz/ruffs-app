@@ -56,7 +56,7 @@ def _json(data: Any) -> str:
 
 
 def _resumen_prenda(p: dict[str, Any]) -> dict[str, Any]:
-    return {k: p.get(k) for k in ("id", "nombre", "categoria", "lado", "color", "notas", "probable", "creada")} | {
+    return {k: p.get(k) for k in ("id", "nombre", "categoria", "tipo", "lado", "color", "notas", "probable", "creada")} | {
         "recorte": bool(p.get("recorte"))}
 
 
@@ -89,8 +89,8 @@ def ver_armario(categoria: str = "") -> str:
 def guardar_prenda(imagen: str, nombre: str, categoria: str, color: str = "", notas: str = "",
                    lado: str = "") -> str:
     """Guarda una prenda o accesorio a partir de una foto (ruta local del adjunto o URL http).
-    categoria: superior (polera, camisa), abrigo (polerón, chaqueta, parka), inferior (pantalón, falda,
-    short), vestido, calzado (zapatos, zapatillas, botas…), sombrero (gorro, jockey), lentes, aros, collar,
+    categoria: superior (polera, camisa), abrigo (polerón, chaqueta, parka), inferior (pantalon, bermuda o short, falda, calza:
+    se puede poner directo el tipo como categoría), vestido, calzado (zapatos, zapatillas, botas…), sombrero (gorro, jockey), lentes, aros, collar,
     bufanda, corbata (o humita; va con camisa), cinturon, reloj, pulsera, bolso (cartera, mochila) u
     accesorio (otro). Se aceptan sinónimos.
     lado: para reloj, pulsera y bolso, «izquierda» o «derecha» (la mano del usuario).
@@ -160,11 +160,11 @@ def guardar_outfit(nombre: str, prenda_ids: list[str], por_dentro: bool = False)
 
 @mcp.tool()
 def editar_prenda(prenda_id: str, nombre: str = "", categoria: str = "", color: str = "", notas: str = "",
-                  lado: str = "") -> str:
-    """Cambia los datos de una prenda (lado: izquierda/derecha para reloj, pulsera o bolso); los campos
-    vacíos no se tocan."""
+                  lado: str = "", tipo: str = "") -> str:
+    """Cambia los datos de una prenda (lado: izquierda/derecha para reloj, pulsera o bolso; tipo para la
+    parte de abajo: pantalon, bermuda, falda o calza); los campos vacíos no se tocan."""
     campos = {k: v for k, v in {"nombre": nombre, "categoria": categoria, "color": color, "notas": notas,
-                                "lado": lado}.items() if v}
+                                "lado": lado, "tipo": tipo}.items() if v}
     try:
         p = store.actualizar_prenda(prenda_id, **campos)
     except (KeyError, ValueError) as e:

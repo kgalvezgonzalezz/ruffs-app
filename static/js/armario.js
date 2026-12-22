@@ -26,11 +26,14 @@
     ['bolso', /bolso|cartera|mochila|morral|ri[nñ]onera|\bbag\b|tote/i],
     ['calzado', /zapat|bota|botin|sandalia|tenis|chala|mocas|taco|shoe|sneaker/i],
     ['vestido', /vestido|enterito|jumpsuit|overol|dress/i],
-    ['inferior', /pantal|jean|falda|pollera|short|bermuda|buzo|jogger|calza|legging|skirt|pants|chino|cargo/i],
+    ['calza', /calza|legging|jegging|tights/i], ['falda', /falda|pollera|skirt/i],
+    ['bermuda', /bermuda|\bshorts?\b|pantaloneta/i], ['pantalon', /pantal|jean|buzo|jogger|pants|chino|cargo|trouser/i],
     ['abrigo', /chaqueta|casaca|parka|abrigo|blazer|campera|jacket|coat|cortaviento|poler[oó]n|sudadera|hoodie|sweater|su[eé]ter|chaleco|jersey|cardigan|polar/i],
     ['superior', /polera|camis|blusa|\btop\b|musculosa|\bpolo\b|shirt|\btee\b/i],
   ];
   const CON_LADO = cat => !!((S.categorias[cat] || {}).lado);
+  const ORDEN_TIPOS = ['pantalon', 'bermuda', 'falda', 'calza'];
+  const nombreCategoria = p => p.nombre_categoria || (S.categorias[p.categoria] || {}).nombre || p.categoria;
 
   const S = {
     avatar: null, prendas: [], outfits: [], categorias: {}, probador: false,
@@ -134,7 +137,7 @@
     foto.appendChild(img);
     const info = crear('div', 'tarjeta-info');
     info.appendChild(crear('div', 'tarjeta-nombre', p.nombre));
-    const meta = crear('div', 'tarjeta-meta', (S.categorias[p.categoria] || {}).nombre || p.categoria);
+    const meta = crear('div', 'tarjeta-meta', nombreCategoria(p));
     if (p.lado) meta.appendChild(crear('span', 'solo-2d', p.lado === 'izquierda' ? 'mano izq.' : 'mano der.'));
     info.appendChild(meta);
     cuerpo.append(foto, info);
@@ -336,6 +339,9 @@
     el.ajuste.hidden = !p;
     if (p) el.ajusteNombre.textContent = p.nombre;
     $('#btn-mano').hidden = !(p && CON_LADO(p.categoria));
+    const bt = $('#btn-tipo');
+    bt.hidden = !(p && p.categoria === 'inferior' && S.tiposAbajo && Object.keys(S.tiposAbajo).length);
+    if (!bt.hidden) bt.title = `Es: ${nombreCategoria(p)}. Toca para cambiar el tipo`;
   }
 
   function guardarAjuste(p) {
@@ -385,6 +391,7 @@
     if (!p) return;
     if (accion === 'quitar') { quitar(p.id); return; }
     if (accion === 'mano') { cambiarMano(p); return; }
+    if (accion === 'tipo') { cambiarTipo(p); return; }
     const a = { escala: 1, rot: 0, x: 0, y: 0, ...(p.ajuste || {}) };
     if (accion === 'mas') a.escala = Math.min(2.5, a.escala + paso);
     if (accion === 'menos') a.escala = Math.max(0.3, a.escala - paso);
@@ -415,10 +422,21 @@
     } catch (e) { aviso(e.message, 'error'); }
   }
 
+  async function cambiarTipo(p) {
+    const i = ORDEN_TIPOS.indexOf(p.tipo);
+    const tipo = ORDEN_TIPOS[(i + 1) % ORDEN_TIPOS.length];
+    try {
+      Object.assign(p, await api(`/prendas/${p.id}`, json({ tipo }, 'PATCH')));
+      cambioDeOutfit();
+      pintarCloset(); marcarTarjetas(); elegir(p.id);
+      aviso(`«${p.nombre}» ahora es: ${nombreCategoria(p)}`);
+    } catch (e) { aviso(e.message, 'error'); }
+  }
+
   // ─── vista realista ───────────────────────────────────────────────────────
   const puestas = () => [...S.puestas.values()];
   const probables = () => puestas().filter(id => (prenda(id) || {}).probable);
-  const claveDe = (ids, dentro) => ids.map(id => { const p = prenda(id) || {}; return `${id}:${p.lado || ''}:${JSON.stringify(p.ajuste || {})}`; }).sort().join('|') + (dentro ? '|dentro' : '');
+  const claveDe = (ids, dentro) => ids.map(id => { const p = prenda(id) || {}; return `${id}:${p.lado || ''}:${p.tipo || ''}:${JSON.stringify(p.ajuste || {})}`; }).sort().join('|') + (dentro ? '|dentro' : '');
   const claveOutfit = () => claveDe(puestas(), vaPorDentro());
 
   function cambioDeOutfit() {
@@ -495,7 +513,8 @@
     el.btnReal.querySelector('.brillo-texto').textContent = 'Probando…';
     el.progreso.hidden = false;
     const total = conIA ? 38 * Math.ceil((S.puestas.size - probables().length) / 3)
-      : Math.max(4, SEG_POR_PRENDA * probables().length + 3 + (vaPorDentro() ? 35 : 0));
+      : Math.max(4, SEG_POR_PRENDA * probables().length + 3
+        + (vaPorDentro() || puestas().some(id => { const q = prenda(id) || {}; return q.categoria === 'inferior' && ((S.tiposAbajo || {})[q.tipo] || {}).largo; }) ? 35 : 0));
     const t0 = performance.now();
     el.progresoRelleno.style.width = '3%';
     const tic = setInterval(() => {
@@ -746,7 +765,39 @@
     $('#hf-borrar').hidden = h.origen !== 'ruffs';
     $('#hf-conectar').hidden = !!h.conectado;
     $('#hf-intro').hidden = !!h.conectado;
+    const propios = h.spaces || {};
+    document.querySelectorAll('#hf-spaces .space-fila').forEach(f => {
+      const campo = f.querySelector('input');
+      if (document.activeElement !== campo) campo.value = propios[f.dataset.rol] || '';
+      const estado = f.querySelector('.space-estado');
+      if (!propios[f.dataset.rol] && !estado.classList.contains('alerta')) { estado.textContent = ''; estado.className = 'nota space-estado'; }
+    });
+    $('#hf-solo').checked = !!h.solo_mis_spaces;
+    const sinPropios = !Object.keys(propios).length;
+    b.title = sinPropios ? '' : (h.solo_mis_spaces ? 'Tus fotos van solo a tus Spaces' : 'Tus Spaces primero; los públicos de respaldo');
+    if (!sinPropios && h.conectado) b.textContent += h.solo_mis_spaces ? ' · solo tus Spaces 🔒' : ' · tus Spaces';
   }
+
+  document.querySelectorAll('#hf-spaces [data-guardar-space]').forEach(boton => boton.addEventListener('click', async () => {
+    const fila = boton.closest('.space-fila');
+    const campo = fila.querySelector('input');
+    const estado = fila.querySelector('.space-estado');
+    boton.disabled = true; boton.textContent = 'Revisando…';
+    try {
+      const r = await api('/spaces', json({ rol: fila.dataset.rol, space: campo.value.trim() }));
+      S.hf = r;
+      const rev = r.revision;
+      if (!rev) { estado.textContent = 'Quitado: se usa el Space público.'; estado.className = 'nota space-estado'; }
+      else if (rev.avisos && rev.avisos.length) { estado.textContent = '⚠ ' + rev.avisos.join(' '); estado.className = 'nota space-estado alerta'; }
+      else { estado.textContent = `✓ Listo: es tuyo, privado y con GPU (${rev.hardware || 'GPU'}).`; estado.className = 'nota space-estado ok'; }
+      pintarHF();
+    } catch (err) { estado.textContent = '✗ ' + err.message; estado.className = 'nota space-estado alerta'; }
+    finally { boton.disabled = false; boton.textContent = 'Guardar'; }
+  }));
+  $('#hf-solo').addEventListener('change', async e => {
+    try { S.hf = await api('/spaces/solo', json({ solo: e.target.checked })); pintarHF(); }
+    catch (err) { aviso(err.message, 'error'); e.target.checked = !e.target.checked; }
+  });
 
   $('#form-hf').addEventListener('submit', async e => {
     e.preventDefault();
@@ -950,11 +1001,17 @@
   async function iniciar() {
     try {
       const d = await api('/estado');
-      Object.assign(S, { avatar: d.avatar, prendas: d.prendas, outfits: d.outfits, categorias: d.categorias, probador: d.probador_disponible, hf: d.hf || S.hf });
+      Object.assign(S, { avatar: d.avatar, prendas: d.prendas, outfits: d.outfits, categorias: d.categorias, probador: d.probador_disponible, hf: d.hf || S.hf, tiposAbajo: d.tipos_abajo || {} });
     } catch (e) { aviso('No pude abrir el armario: ' + e.message, 'error'); return; }
     const grupoRopa = crear('optgroup'); grupoRopa.label = 'Ropa';
     const grupoAcc = crear('optgroup'); grupoAcc.label = 'Accesorios';
-    for (const k of ['superior', 'abrigo', 'inferior', 'vestido', 'calzado']) if (S.categorias[k]) grupoRopa.appendChild(Object.assign(crear('option', '', S.categorias[k].nombre), { value: k }));
+    const tipos = S.tiposAbajo || {};
+    for (const k of ['superior', 'abrigo', 'inferior', 'vestido', 'calzado']) {
+      if (!S.categorias[k]) continue;
+      if (k === 'inferior' && Object.keys(tipos).length) {
+        for (const t of ORDEN_TIPOS) if (tipos[t]) grupoRopa.appendChild(Object.assign(crear('option', '', tipos[t].nombre), { value: t }));
+      } else grupoRopa.appendChild(Object.assign(crear('option', '', S.categorias[k].nombre), { value: k }));
+    }
     for (const [k, v] of Object.entries(S.categorias)) if (v.grupo === 'accesorios') grupoAcc.appendChild(Object.assign(crear('option', '', v.nombre), { value: k }));
     $('#sel-categoria').replaceChildren(grupoRopa, grupoAcc);
     $('#sel-categoria').value = 'superior';

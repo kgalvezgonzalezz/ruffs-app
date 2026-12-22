@@ -177,7 +177,8 @@ def obtener(eid: str) -> dict[str, Any]:
 
 def _linea_prenda(p: dict[str, Any]) -> str:
     extra = [x for x in (p.get("color"), ("mano " + p["lado"]) if p.get("lado") else "", p.get("notas")) if x]
-    return "- %s | %s | %s%s" % (p["id"], p["nombre"], p["categoria"], (" | " + ", ".join(extra)) if extra else "")
+    cat = p["categoria"] + ((" (%s)" % p["tipo"]) if p.get("tipo") else "")
+    return "- %s | %s | %s%s" % (p["id"], p["nombre"], cat, (" | " + ", ".join(extra)) if extra else "")
 
 
 def instrucciones(eid: str, prendas: list[dict[str, Any]], puestas: list[str], hay_avatar: bool) -> str:

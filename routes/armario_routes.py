@@ -9,6 +9,7 @@ tras el login de RUFFS (AuthMiddleware).
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -29,6 +30,7 @@ class EditarPrenda(BaseModel):
     color: Optional[str] = Field(None, max_length=40)
     notas: Optional[str] = Field(None, max_length=300)
     lado: Optional[str] = Field(None, max_length=12)
+    tipo: Optional[str] = Field(None, max_length=20)
     ajuste: Optional[Dict[str, float]] = None
 
 
@@ -70,6 +72,52 @@ def _cuenta_hf(token: str) -> str:
     except ValueError:
         datos = {}
     return str(datos.get("name") or datos.get("fullname") or "tu cuenta")
+
+
+class SpacePropio(BaseModel):
+    rol: str = Field(..., pattern="^(leffa|kontext|idm)$")
+    space: str = Field("", max_length=200)
+
+
+class SoloMisSpaces(BaseModel):
+    solo: bool
+
+
+def _revisar_space(space: str, token: str, cuenta: str) -> Dict[str, Any]:
+    """Pregunta a Hugging Face por el Space: si existe, de quién es, si es privado y qué hardware tiene."""
+    import httpx
+
+    try:
+        r = httpx.get("https://huggingface.co/api/spaces/" + space,
+                      headers={"Authorization": "Bearer " + token} if token else {}, timeout=12)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, "No pude revisar el Space: sin conexión con Hugging Face (%s)." % type(e).__name__)
+    if r.status_code in (401, 403, 404):
+        raise HTTPException(400, "No encuentro el Space %s con tu cuenta. Revisa el nombre y que tu token sea "
+                                 "de esa cuenta." % space)
+    if r.status_code >= 400:
+        raise HTTPException(502, "Hugging Face respondió %s; prueba de nuevo en un rato." % r.status_code)
+    d = r.json() if r.content else {}
+    runtime = d.get("runtime") or {}
+    hw = (runtime.get("hardware") or {})
+    hardware = hw.get("current") or hw.get("requested") or ""
+    avisos = []
+    autor = str(d.get("author") or space.split("/")[0])
+    if cuenta and autor.lower() != cuenta.lower():
+        raise HTTPException(400, "Ese Space es de %s, no de tu cuenta (%s): tus fotos irían a su dueño. Toca "
+                                 "«Duplicar ↗» para tener uno tuyo y pega su nombre." % (autor, cuenta))
+    if not d.get("private"):
+        avisos.append("El Space es público: cualquiera puede usarlo y ver su código. Déjalo privado en su "
+                      "Settings → Change visibility.")
+    if hardware and not str(hardware).startswith(("zero", "t4", "a10", "a100", "l4", "l40", "h100", "gpu")):
+        avisos.append("Está en %s (sin GPU): no va a poder vestirte. Elige «ZeroGPU» en su Settings → Space "
+                      "hardware (una cuenta gratis lo permite desde los 30 días)." % hardware)
+    etapa = str(runtime.get("stage") or "")
+    if etapa in ("RUNTIME_ERROR", "BUILD_ERROR", "CONFIG_ERROR"):
+        avisos.append("El Space tiene un error (%s): ábrelo en Hugging Face para ver qué falta (para FLUX.1 "
+                      "Kontext suele ser aceptar su licencia y agregar el secreto HF_TOKEN)." % etapa)
+    return {"space": space, "autor": autor, "privado": bool(d.get("private")), "hardware": hardware,
+            "etapa": etapa, "avisos": avisos}
 
 
 class MensajeChat(BaseModel):
@@ -147,6 +195,33 @@ def setup_armario_routes() -> APIRouter:
         await run_in_threadpool(store.guardar_hf, token, cuenta)
         return await run_in_threadpool(store.estado_hf)
 
+    @router.post("/spaces")
+    async def space_propio(request: Request, req: SpacePropio) -> Dict[str, Any]:
+        from core.middleware import require_admin
+
+        require_admin(request)
+        if not req.space.strip():
+            await run_in_threadpool(store.guardar_space, req.rol, "")
+            return {**await run_in_threadpool(store.estado_hf), "revision": None}
+        try:
+            space = store.normalizar_space(req.space)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        token = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN") or "").strip() or store.hf_token()
+        if not token:
+            raise HTTPException(400, "Primero conecta tu cuenta de Hugging Face (arriba en esta ventana).")
+        revision = await run_in_threadpool(_revisar_space, space, token, store.estado_hf().get("cuenta") or "")
+        await run_in_threadpool(store.guardar_space, req.rol, space)
+        return {**await run_in_threadpool(store.estado_hf), "revision": revision}
+
+    @router.post("/spaces/solo")
+    async def solo_spaces(request: Request, req: SoloMisSpaces) -> Dict[str, Any]:
+        from core.middleware import require_admin
+
+        require_admin(request)
+        await run_in_threadpool(store.poner_solo_mis_spaces, req.solo)
+        return await run_in_threadpool(store.estado_hf)
+
     @router.delete("/hf")
     async def hf_desconectar(request: Request) -> Dict[str, Any]:
         from core.middleware import require_admin
@@ -166,11 +241,11 @@ def setup_armario_routes() -> APIRouter:
     @router.post("/prendas")
     async def subir_prenda(archivo: UploadFile = File(...), nombre: str = Form(""),
                            categoria: str = Form(...), color: str = Form(""), notas: str = Form(""),
-                           lado: str = Form("")):
+                           lado: str = Form(""), tipo: str = Form("")):
         datos = await _leer(archivo)
         try:
             return await run_in_threadpool(lambda: store.guardar_prenda(datos, nombre, categoria, color, notas,
-                                                                        lado=lado))
+                                                                        lado=lado, tipo=tipo))
         except ValueError as e:
             raise HTTPException(400, str(e))
 

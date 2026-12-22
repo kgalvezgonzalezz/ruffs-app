@@ -12,12 +12,14 @@ Un outfit se arma por capas: primero la parte de abajo o el vestido, después la
 de arriba y al final el abrigo; cada paso usa como persona la foto del paso
 anterior. Con la polera/camisa por dentro, va primero la de arriba y después la
 de abajo, y FLUX.1 Kontext la mete en el pantalón o la falda (Leffa sola deja la
-de arriba como está).
+de arriba como está). Los pantalones y calzas largos también los termina Kontext:
+Leffa tiende a dejarlos a la altura de la rodilla.
 
 Cuota: una cuenta gratis de Hugging Face tiene unos minutos de GPU al día
 (sin cuenta, menos). Con HF_TOKEN en el entorno se usa la cuota de tu cuenta.
-Los Spaces se pueden cambiar con RUFFS_ARMARIO_LEFFA y RUFFS_ARMARIO_IDM
-(por ejemplo, a un duplicado propio del Space).
+Los Spaces se pueden cambiar por duplicados privados tuyos (Armario → Más cuota →
+Tus propios Spaces, o RUFFS_ARMARIO_LEFFA / _IDM / _KONTEXT): así tus fotos no
+pasan por Spaces de terceros. Con «solo mis Spaces» no se usa ningún Space público.
 
 Requiere gradio_client (requirements.txt).
 """
@@ -35,9 +37,7 @@ from PIL import Image
 
 from . import store
 
-LEFFA = os.environ.get("RUFFS_ARMARIO_LEFFA", "franciszzj/Leffa")
-IDM = os.environ.get("RUFFS_ARMARIO_IDM", "yisol/IDM-VTON")
-KONTEXT = os.environ.get("RUFFS_ARMARIO_KONTEXT", "black-forest-labs/FLUX.1-Kontext-Dev")
+_NOMBRES = {"leffa": "Leffa", "kontext": "FLUX.1 Kontext", "idm": "IDM-VTON"}
 
 # Cómo se pone cada accesorio, para la instrucción a FLUX.1 Kontext (en inglés, que la entiende mejor).
 _COMO = {
@@ -67,6 +67,22 @@ def _token() -> str | None:
             or store.hf_token() or None)
 
 
+def _predict(rol: str, *args: Any, api_name: str) -> Any:
+    """Llama al Space de ese rol: el tuyo si lo configuraste; el público solo si está permitido."""
+    space, propio = store.space_de(rol)
+    solo = store.solo_mis_spaces()
+    if not propio and solo:
+        raise ErrorProbador("«Solo mis Spaces» está activado y no tienes tu propio Space de %s. Agrégalo en "
+                            "Más cuota → Tus propios Spaces, o desactiva esa opción." % _NOMBRES[rol])
+    try:
+        return _cliente(space).predict(*args, api_name=api_name)
+    except Exception:
+        if not propio or solo:
+            raise
+        # tu Space falló (dormido, sin GPU…) y permitiste el respaldo: el público
+        return _cliente(store.SPACES_PUBLICOS[rol]).predict(*args, api_name=api_name)
+
+
 def _cliente(space: str):
     token = _token()
     clave = (space, hashlib.sha1((token or "").encode()).hexdigest())   # al cambiar de cuenta se reconecta
@@ -87,6 +103,8 @@ def _ruta_resultado(r: Any) -> str:
 
 
 def _mensaje(e: Exception) -> str:
+    if isinstance(e, ErrorProbador):
+        return str(e)
     t = str(e)
     tl = t.lower()
     if "quota" in tl or ("gpu" in tl and "exceed" in tl):
@@ -123,21 +141,16 @@ def _leffa(persona: str, prenda: str, tipo: str, seed: int) -> str:
     from gradio_client import handle_file
 
     modelo = "viton_hd" if tipo == "upper_body" else "dress_code"
-    r = _cliente(LEFFA).predict(
-        handle_file(persona), handle_file(prenda), False, 30, 2.5, seed, modelo, tipo, False,
-        api_name="/leffa_predict_vt",
-    )
+    r = _predict("leffa", handle_file(persona), handle_file(prenda), False, 30, 2.5, seed, modelo, tipo, False,
+                 api_name="/leffa_predict_vt")
     return _ruta_resultado(r)
 
 
 def _idm(persona: str, prenda: str, descripcion: str, seed: int) -> str:
     from gradio_client import handle_file
 
-    r = _cliente(IDM).predict(
-        {"background": handle_file(persona), "layers": [], "composite": None},
-        handle_file(prenda), descripcion or "garment", True, False, 30, seed,
-        api_name="/tryon",
-    )
+    r = _predict("idm", {"background": handle_file(persona), "layers": [], "composite": None},
+                 handle_file(prenda), descripcion or "garment", True, False, 30, seed, api_name="/tryon")
     return _ruta_resultado(r)
 
 
@@ -238,7 +251,7 @@ def _tanda_con_ia(base: str | Path, agregados: list[dict[str, Any]], destino: Pa
     with tempfile.TemporaryDirectory(prefix="ruffs_armario_") as tmpd:
         entrada = Path(tmpd) / "entrada.jpg"
         lienzo.save(entrada, "JPEG", quality=92)
-        r = _cliente(KONTEXT).predict(handle_file(str(entrada)), prompt, seed, False, 2.5, 28, api_name="/infer")
+        r = _predict("kontext", handle_file(str(entrada)), prompt, seed, False, 2.5, 28, api_name="/infer")
         with Image.open(_ruta_resultado(r)) as salida:
             salida = salida.convert("RGB")
             corte = int(round(salida.width * persona.width / lienzo.width))
@@ -246,7 +259,7 @@ def _tanda_con_ia(base: str | Path, agregados: list[dict[str, Any]], destino: Pa
     return destino
 
 
-VERSION_POR_DENTRO = 1   # súbela si cambia la instrucción: así no se reutilizan fotos viejas
+VERSION_RETOQUE = 2   # súbela si cambian las instrucciones: así no se reutilizan fotos viejas
 
 _PROMPT_POR_DENTRO = (
     "Tuck the person's top (shirt, blouse or t-shirt) neatly into the waistband of their trousers or skirt, "
@@ -256,16 +269,31 @@ _PROMPT_POR_DENTRO = (
     "unchanged. Photorealistic, natural lighting.")
 
 
-def _meter_por_dentro(base: dict[str, Any], seed: int, usar_cache: bool,
-                      progreso: Callable[[str], None] | None) -> dict[str, Any]:
-    """La foto ya vestida con la polera/camisa metida en el pantalón o la falda (FLUX.1 Kontext, ~35 s).
+def _prompt_largo(abajo: dict[str, Any], por_dentro: bool) -> str:
+    que = store.TIPOS_ABAJO.get(abajo.get("tipo") or "pantalon", store.TIPOS_ABAJO["pantalon"])["en"]
+    meter = (" The top is neatly tucked into the waistband, with the waistband visible all around the waist."
+             if por_dentro else " Keep the top exactly as it is, including how it falls over the waist.")
+    return ("The person on the left is wearing a lower garment that looks too short. Change it into the %s shown "
+            "on the right: the same color, fabric, texture, waistband, pleats and fit, with the legs reaching all "
+            "the way down to the ankles, just above the shoes, covering the knees and shins.%s Keep the person's "
+            "face, hair, body, pose, hands, shoes, upper garment and background exactly the same. Photorealistic, "
+            "natural lighting and folds. Remove the item from the right side, leaving it plain white." % (que, meter))
+
+
+def _retocar(base: dict[str, Any], abajo_largo: dict[str, Any] | None, por_dentro: bool, seed: int,
+             usar_cache: bool, progreso: Callable[[str], None] | None) -> dict[str, Any]:
+    """Una sola pasada de FLUX.1 Kontext (~35 s) sobre la foto ya vestida: alarga el pantalón o la calza
+    hasta los tobillos (con la foto de la prenda como referencia) y/o mete la polera por dentro.
     Si no se puede (sin cuota, Space caído), devuelve la misma foto con un aviso."""
-    clave = hashlib.sha1(("%s|por-dentro|%d" % (base["clave"], VERSION_POR_DENTRO)).encode()).hexdigest()[:20]
+    huella = "%s|retoque|%d|%s|%s" % (base["clave"], VERSION_RETOQUE,
+                                     "%s:%s:%s" % (abajo_largo["id"], abajo_largo.get("huella"), abajo_largo.get("tipo"))
+                                     if abajo_largo else "-", "dentro" if por_dentro else "fuera")
+    clave = hashlib.sha1(huella.encode()).hexdigest()[:20]
     hecho = store.prueba_en_cache(clave) if usar_cache else None
     if hecho:
         return {**hecho, "clave": clave, "desde_cache": True}
     if progreso:
-        progreso("Metiendo la polera por dentro…")
+        progreso("Alargando el pantalón…" if abajo_largo else "Metiendo la polera por dentro…")
     try:
         from gradio_client import handle_file
 
@@ -273,15 +301,34 @@ def _meter_por_dentro(base: dict[str, Any], seed: int, usar_cache: bool,
             persona = im.convert("RGB")
         alto = 1024
         persona = persona.resize((max(1, int(persona.width * alto / persona.height)), alto), Image.LANCZOS)
+        lienzo, prompt = persona, _PROMPT_POR_DENTRO
+        if abajo_largo:                     # la prenda al lado, como referencia de tela y largo
+            panel_w = int(persona.width * .45)
+            panel = Image.new("RGB", (panel_w, alto), "white")
+            carpeta = store.base_dir() / "prendas"
+            with Image.open(carpeta / (abajo_largo.get("recorte") or abajo_largo["original"])) as pieza:
+                pieza = pieza.convert("RGBA")
+                pieza.thumbnail((panel_w - 40, alto - 80))
+                panel.paste(pieza, ((panel_w - pieza.width) // 2, (alto - pieza.height) // 2), pieza)
+            lienzo = Image.new("RGB", (persona.width + panel_w, alto), "white")
+            lienzo.paste(persona, (0, 0))
+            lienzo.paste(panel, (persona.width, 0))
+            prompt = _prompt_largo(abajo_largo, por_dentro)
         with tempfile.TemporaryDirectory(prefix="ruffs_armario_") as tmpd:
             entrada = Path(tmpd) / "entrada.jpg"
-            persona.save(entrada, "JPEG", quality=92)
-            r = _cliente(KONTEXT).predict(handle_file(str(entrada)), _PROMPT_POR_DENTRO, seed, False, 2.5, 28,
-                                          api_name="/infer")
+            lienzo.save(entrada, "JPEG", quality=92)
+            r = _predict("kontext", handle_file(str(entrada)), prompt, seed, False, 2.5, 28, api_name="/infer")
+            salida = Path(tmpd) / "salida.jpg"
+            with Image.open(_ruta_resultado(r)) as res:
+                res = res.convert("RGB")
+                if lienzo is not persona:        # quedarse solo con la persona
+                    res = res.crop((0, 0, int(round(res.width * persona.width / lienzo.width)), res.height))
+                res.save(salida, "JPEG", quality=92)
             modelo = "+".join(x for x in (base.get("modelo"), "FLUX.1 Kontext") if x)
-            hecho = store.guardar_prueba(clave, _ruta_resultado(r), modelo)
+            hecho = store.guardar_prueba(clave, salida, modelo)
     except Exception as e:  # noqa: BLE001 — sin cuota o Space caído: queda como la vistió el probador
-        return {**base, "aviso": "No se pudo meter la polera con IA (%s); quedó como la vistió el probador." % _mensaje(e)}
+        que = "alargar el pantalón" if abajo_largo else "meter la polera"
+        return {**base, "aviso": "No se pudo %s con IA (%s); quedó como la vistió el probador." % (que, _mensaje(e))}
     return {**hecho, "clave": clave, "desde_cache": False}
 
 
@@ -340,8 +387,9 @@ def _probar(prenda_ids: list[str], seed: int = 42, usar_cache: bool = True,
 
     if orden:
         base = _vestir(avatar, orden, seed, usar_cache, progreso)
-        if por_dentro:
-            base = _meter_por_dentro(base, seed, usar_cache, progreso)
+        abajo_largo = next((p for p in orden if store.es_largo(p)), None)
+        if por_dentro or abajo_largo:
+            base = _retocar(base, abajo_largo, por_dentro, seed, usar_cache, progreso)
         medidas = store.medidas_de_prueba(base["clave"], base["ruta"]) if agregados else None
     else:                                   # solo accesorios: van sobre tu foto
         clave_foto = store.clave_prueba(avatar, [])
