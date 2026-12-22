@@ -56,7 +56,7 @@ def _json(data: Any) -> str:
 
 
 def _resumen_prenda(p: dict[str, Any]) -> dict[str, Any]:
-    return {k: p.get(k) for k in ("id", "nombre", "categoria", "tipo", "lado", "color", "notas", "probable", "creada")} | {
+    return {k: p.get(k) for k in ("id", "nombre", "categoria", "tipo", "lado", "color", "notas", "probable", "creada", "deseo")} | {
         "recorte": bool(p.get("recorte"))}
 
 
@@ -75,10 +75,13 @@ def ver_armario(categoria: str = "") -> str:
     except ValueError as e:
         return "Error: %s" % e
     avatar = store.obtener_avatar()
+    closet = [p for p in prendas if not p.get("deseo")]
     return _json({
         "avatar": bool(avatar),
-        "total": len(prendas),
-        "prendas": [_resumen_prenda(p) for p in prendas],
+        "total": len(closet),
+        "prendas": [_resumen_prenda(p) for p in closet],
+        # ropa que aún no tiene: se la puede probar, pero no es de su closet
+        "lista_de_deseos": [_resumen_prenda(p) for p in prendas if p.get("deseo")],
         "outfits": [{"id": o["id"], "nombre": o["nombre"], "prendas": o["prendas"]} for o in store.listar_outfits()],
         "app": _url_app(),
         "probador_disponible": tryon.disponible(),
@@ -87,16 +90,18 @@ def ver_armario(categoria: str = "") -> str:
 
 @mcp.tool()
 def guardar_prenda(imagen: str, nombre: str, categoria: str, color: str = "", notas: str = "",
-                   lado: str = "") -> str:
+                   lado: str = "", lista_de_deseos: bool = False) -> str:
     """Guarda una prenda o accesorio a partir de una foto (ruta local del adjunto o URL http).
     categoria: superior (polera, camisa), abrigo (polerón, chaqueta, parka), inferior (pantalon, bermuda o short, falda, calza:
     se puede poner directo el tipo como categoría), vestido, calzado (zapatos, zapatillas, botas…), sombrero (gorro, jockey), lentes, aros, collar,
     bufanda, corbata (o humita; va con camisa), cinturon, reloj, pulsera, bolso (cartera, mochila) u
     accesorio (otro). Se aceptan sinónimos.
     lado: para reloj, pulsera y bolso, «izquierda» o «derecha» (la mano del usuario).
+    lista_de_deseos=true: es ropa que aún no tiene y quiere probarse (va a «Mi lista de deseos», no al closet).
     Mejor una foto de la prenda sola, sobre fondo liso."""
     try:
-        p = store.guardar_prenda(store.leer_origen(imagen), nombre, categoria, color, notas, lado=lado)
+        p = store.guardar_prenda(store.leer_origen(imagen), nombre, categoria, color, notas, lado=lado,
+                                 deseo=bool(lista_de_deseos))
     except (ValueError, OSError) as e:
         return "Error: %s" % e
     aviso = "" if p.get("recorte") else (
@@ -184,6 +189,20 @@ def editar_prenda(prenda_id: str, nombre: str = "", categoria: str = "", color: 
     except (KeyError, ValueError) as e:
         return "Error: %s" % (e.args[0] if e.args else e)
     return _json(_resumen_prenda(p))
+
+
+@mcp.tool()
+def mover_prenda(prenda_id: str, destino: str) -> str:
+    """Pasa una prenda de la lista de deseos a su armario (destino «armario», por ejemplo cuando ya la
+    compró) o del armario a la lista de deseos (destino «deseos»)."""
+    d = str(destino or "").strip().lower()
+    if d not in ("armario", "closet", "deseos", "lista_de_deseos", "lista de deseos"):
+        return "Error: destino debe ser «armario» o «deseos»."
+    try:
+        p = store.actualizar_prenda(prenda_id, deseo=d.startswith(("deseo", "lista")))
+    except KeyError as e:
+        return "Error: %s" % e.args[0]
+    return "«%s» ahora está en %s." % (p["nombre"], "su lista de deseos" if p["deseo"] else "su armario")
 
 
 @mcp.tool()

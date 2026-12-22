@@ -120,6 +120,16 @@
         <button class="boton primario" type="button" data-abrir="modal-prenda">Subir mi primera prenda</button>
       </div>
 
+      <!-- Lista de deseos: ropa que aún no tienes y te quieres probar -->
+      <div class="deseos" id="bloque-deseos">
+        <div class="deseos-cabeza">
+          <h2>Mi lista de deseos <span class="contador" id="contador-deseos">0</span></h2>
+          <button class="boton fantasma chico" type="button" id="btn-deseo">＋ Agregar</button>
+        </div>
+        <p class="deseos-nota" id="deseos-nota">Ropa que aún no tienes: pruébatela antes de comprarla. Mantén apretada una prenda para pasarla a tu armario o eliminarla.</p>
+        <div class="rejilla-deseos" id="rejilla-deseos"></div>
+      </div>
+
       <div class="outfits" id="bloque-outfits" hidden>
         <h2>Outfits guardados</h2>
         <div class="outfits-lista" id="outfits"></div>
@@ -163,6 +173,10 @@
         <label>Color<input name="color" maxlength="40" placeholder="blanco"></label>
         <label id="campo-lado" hidden>Mano<select name="lado">
           <option value="izquierda">Izquierda</option><option value="derecha">Derecha</option></select></label>
+      </div>
+      <div class="destino" role="radiogroup" aria-label="Dónde la guardo">
+        <label class="destino-op"><input type="radio" name="deseo" value="false" checked><span><b>Mi armario</b><small>Ya la tengo</small></span></label>
+        <label class="destino-op"><input type="radio" name="deseo" value="true"><span><b>Lista de deseos</b><small>Aún no la tengo, quiero probármela</small></span></label>
       </div>
       <div class="modal-acciones">
         <button class="boton fantasma" value="cancelar" type="button" data-cerrar>Cancelar</button>
@@ -286,5 +300,13 @@
   </dialog>
 
   <div class="avisos" id="avisos" aria-live="polite"></div>
+  <!-- Menú al mantener apretada una prenda, un casillero o un outfit -->
+  <div class="menu-prenda" id="menu-prenda" hidden>
+    <div class="menu-fondo" data-menu-cerrar></div>
+    <div class="menu-caja" id="menu-caja" role="menu" aria-labelledby="menu-nombre">
+      <div class="menu-cabeza"><img id="menu-foto" alt=""><div><b id="menu-nombre"></b><small id="menu-detalle"></small></div></div>
+      <div class="menu-botones" id="menu-botones"></div>
+    </div>
+  </div>
 </body>
 </html>

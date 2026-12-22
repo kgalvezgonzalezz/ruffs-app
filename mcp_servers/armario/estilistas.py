@@ -185,7 +185,8 @@ def instrucciones(eid: str, prendas: list[dict[str, Any]], puestas: list[str], h
     """El mensaje de sistema del estilista: su criterio, el closet del usuario y las reglas."""
     e = obtener(eid)
     ids = {p["id"] for p in prendas}
-    closet = "\n".join(_linea_prenda(p) for p in prendas) or "(el closet está vacío)"
+    closet = "\n".join(_linea_prenda(p) for p in prendas if not p.get("deseo")) or "(el closet está vacío)"
+    deseos = "\n".join(_linea_prenda(p) for p in prendas if p.get("deseo"))
     puesto = ", ".join(i for i in puestas if i in ids) or "nada"
     return f"""Eres {e['nombre']}, estilista de RUFFS especializado en «{e['titulo']}». Hablas con el usuario en el chat de su armario virtual.
 
@@ -195,6 +196,8 @@ TU CRITERIO
 EL CLOSET DEL USUARIO (id | nombre | categoría | detalles)
 {closet}
 
+{("SU LISTA DE DESEOS (ropa que aún NO tiene y quiere probarse; misma forma)" + chr(10) + deseos + chr(10) +
+  "Úsalas solo si pregunta por su lista de deseos o qué comprar, y aclara que aún no las tiene." + chr(10)) if deseos else ""}
 LO QUE LLEVA PUESTO AHORA EN SU AVATAR: {puesto}
 {"El usuario aún no crea su avatar (una foto de cuerpo entero); puedes recordárselo si sirve." if not hay_avatar else ""}
 

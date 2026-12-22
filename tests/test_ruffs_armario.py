@@ -704,3 +704,55 @@ def test_vista_realista_con_la_generacion_de_imagenes(A, monkeypatch):
     assert tryon.probar([polera["id"]], fondo_limpio=False)["motor"] == "hf"
     with pytest.raises(ValueError):
         store.poner_vista_realista(motor="otro")
+
+
+def test_lista_de_deseos(A):
+    """La ropa que aún no tienes va a «Mi lista de deseos»: no cuenta como closet (ni para los estilistas,
+    salvo como lista aparte), te la puedes probar igual y se pasa al armario cuando la compras."""
+    store, tryon, vistos = A
+    from mcp_servers.armario import estilistas as est
+    polera = store.guardar_prenda(_png(), "Polera blanca", "polera")
+    deseo = store.guardar_prenda(_png(), "Blazer verde", "blazer", deseo=True)
+    assert deseo["deseo"] is True and polera["deseo"] is False
+    assert [p["id"] for p in store.listar_prendas(deseo=False)] == [polera["id"]]
+    assert [p["id"] for p in store.listar_prendas(deseo=True)] == [deseo["id"]]
+    assert len(store.listar_prendas()) == 2 and len(store.listar_prendas("abrigo", deseo=True)) == 1
+    # los estilistas ven el closet y, aparte, la lista de deseos
+    instr = est.instrucciones(est.listar()[0]["id"], store.listar_prendas(), [], True)
+    closet = instr.split("EL CLOSET DEL USUARIO")[1].split("LISTA DE DESEOS")[0]
+    assert "Polera blanca" in closet and "Blazer verde" not in closet
+    assert "SU LISTA DE DESEOS" in instr and "Blazer verde" in instr.split("SU LISTA DE DESEOS")[1]
+    sin = est.instrucciones(est.listar()[0]["id"], [polera], [], True)
+    assert "LISTA DE DESEOS" not in sin
+    # se la puede probar igual (vista realista)
+    store.definir_avatar(_png((220, 200, 180), (90, 240)))
+    assert tryon.probar([polera["id"], deseo["id"]], fondo_limpio=False)["motor"] == "hf"
+    # la compró: pasa al armario
+    assert store.actualizar_prenda(deseo["id"], deseo=False)["deseo"] is False
+    assert len(store.listar_prendas(deseo=True)) == 0
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    sys.modules.pop("routes.armario_routes", None)
+    rutas = importlib.import_module("routes.armario_routes")
+    app = FastAPI()
+    app.include_router(rutas.setup_armario_routes())
+    c = TestClient(app)
+    r = c.post("/api/armario/prendas", data={"nombre": "Zapatillas", "categoria": "zapatillas", "deseo": "true"},
+               files={"archivo": ("z.png", _png(), "image/png")})
+    assert r.status_code == 200 and r.json()["deseo"] is True
+    assert c.patch("/api/armario/prendas/" + r.json()["id"], json={"deseo": False}).json()["deseo"] is False
+    normal = c.post("/api/armario/prendas", data={"categoria": "polera"}, files={"archivo": ("p.png", _png(), "image/png")})
+    assert normal.json()["deseo"] is False
+    estado = c.get("/api/armario/estado").json()
+    assert all("deseo" in p for p in estado["prendas"])
+
+    # herramientas MCP: ver_armario separa la lista; mover_prenda la pasa al armario o a la lista
+    from mcp_servers.armario import server
+    otra = store.guardar_prenda(_png(), "Gorro rojo", "gorro", deseo=True)
+    vista = json.loads(server.ver_armario().split("\n", 1)[-1] if not server.ver_armario().startswith("{") else server.ver_armario())
+    assert otra["id"] in [p["id"] for p in vista["lista_de_deseos"]]
+    assert otra["id"] not in [p["id"] for p in vista["prendas"]]
+    assert "su armario" in server.mover_prenda(otra["id"], "armario")
+    assert "lista de deseos" in server.mover_prenda(otra["id"], "deseos")
+    assert server.mover_prenda(otra["id"], "basura").startswith("Error")

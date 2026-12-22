@@ -303,9 +303,10 @@ img { -webkit-user-drag: none; user-select: none; }
 
 .outfits { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .outfits h2 { margin: 0 0 10px; font: 600 15px var(--display); }
-.outfits-lista { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+/* en lista, uno debajo del otro: un nombre largo no ensancha la página (en Android la achicaba) */
+.outfits-lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-bottom: 4px; }
 .outfit {
-  flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 6px; border-radius: 999px;
+  min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 8px; border-radius: var(--r-md);
   border: 1px solid var(--line-2); background: var(--panel); cursor: pointer; transition: transform .25s var(--resorte), border-color .2s;
   animation: pop .45s var(--resorte) backwards;
 }
@@ -313,7 +314,11 @@ img { -webkit-user-drag: none; user-select: none; }
 .outfit-miniaturas { display: flex; }
 .outfit-miniaturas img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; background: var(--panel-2); border: 2px solid var(--panel); margin-left: -8px; }
 .outfit-miniaturas img:first-child { margin-left: 0; }
-.outfit span { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.outfit > span:not(.outfit-costo) { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.outfit .outfit-costo { flex: none; white-space: nowrap; }
+.outfit-miniaturas { flex: none; }
+.outfit button { flex: none; }
 .outfit button { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 4px; }
 .outfit button:hover { color: var(--peligro); }
 
@@ -547,7 +552,60 @@ img { -webkit-user-drag: none; user-select: none; }
 .motor span { display: grid; gap: 2px; }
 .motor small { color: var(--muted); font-size: 12px; line-height: 1.35; }
 
+/* ── Lista de deseos ── */
+.deseos { margin-top: 18px; padding: 14px 12px 16px; border-radius: var(--r-md); border: 1.5px dashed color-mix(in srgb, var(--acento) 45%, var(--line-2));
+  background: color-mix(in srgb, var(--acento) 5%, transparent); }
+.deseos-cabeza { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.deseos-cabeza h2 { margin: 0; font: 600 16px var(--display); display: flex; align-items: center; gap: 8px; }
+.boton.chico { padding: 6px 12px; font-size: 13px; }
+.deseos-nota { margin: 6px 0 12px; font-size: 12.5px; color: var(--muted); }
+.rejilla-deseos { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; }
+.rejilla-deseos:empty { display: none; }
+.tarjeta.deseo { padding-top: 0; transform-origin: 50% 50%; animation: cajon-sale .5s var(--suave) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
+.tarjeta.deseo::before { display: none; }
+.tarjeta.deseo:hover { animation: none; }
+.tarjeta.deseo .tarjeta-cuerpo { border-style: dashed; border-color: color-mix(in srgb, var(--acento) 40%, var(--line-2)); }
+.tarjeta.deseo.puesta-ya::after { top: 6px; }
+.deseo-cinta { position: absolute; left: 8px; top: 8px; z-index: 2; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  color: #fff; background: color-mix(in srgb, var(--acento) 85%, #000); pointer-events: none; }
+
+/* que mantener apretado no abra el menú del sistema ni arrastre la foto */
+.tarjeta, .casillero, .outfit { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.tarjeta img, .casillero img, .outfit img { -webkit-user-drag: none; }
+.tarjeta.apretando .tarjeta-cuerpo, .casillero.apretando, .outfit.apretando {
+  outline: 2px solid var(--acento); outline-offset: 2px; }
+
+/* ── Menú al mantener apretado ── */
+.menu-prenda { position: fixed; inset: 0; z-index: 300; }
+.menu-prenda[hidden] { display: none; }
+.menu-fondo { position: absolute; inset: 0; background: rgba(8, 6, 12, .35); animation: fundido .2s; }
+.menu-caja { position: absolute; min-width: 230px; max-width: min(320px, calc(100vw - 24px)); padding: 10px; border-radius: var(--r-md);
+  background: var(--panel); border: 1px solid var(--line-2); box-shadow: var(--sombra); animation: menu-entra .26s var(--resorte); }
+@keyframes menu-entra { from { opacity: 0; transform: translateY(8px) scale(.96); } to { opacity: 1; transform: none; } }
+.menu-cabeza { display: flex; align-items: center; gap: 10px; padding: 4px 4px 10px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.menu-cabeza img { width: 44px; height: 44px; object-fit: contain; border-radius: 8px; background: var(--panel-2); }
+.menu-cabeza img[hidden] { display: none; }
+.menu-cabeza b { display: block; font-size: 14px; }
+.menu-cabeza small { color: var(--muted); font-size: 12px; }
+.menu-botones { display: grid; gap: 2px; }
+.menu-botones button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 10px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--fg); font: 600 14px var(--texto); text-align: left; cursor: pointer; }
+.menu-botones button:hover, .menu-botones button:focus-visible { background: var(--panel-2); outline: none; }
+.menu-botones button.peligro { color: var(--peligro); }
+
+/* ¿dónde la guardo? (al subir una prenda) */
+.destino { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.modal label.destino-op { display: flex; align-items: flex-start; gap: 8px; padding: 10px; border-radius: var(--r-sm); border: 1px solid var(--line-2);
+  cursor: pointer; color: var(--fg); font-weight: 400; }
+.modal label.destino-op:has(input:checked) { border-color: var(--acento); background: color-mix(in srgb, var(--acento) 9%, transparent); }
+.modal .destino-op input { width: auto; margin-top: 3px; accent-color: var(--acento); }
+.destino-op span { display: grid; gap: 2px; }
+.destino-op small { color: var(--muted); font-size: 12px; line-height: 1.3; }
+
 /* ── Teléfono y tablet (también la app de RUFFS para Android). Al final: manda sobre lo de arriba ── */
+/* nada puede ensanchar la página más que la pantalla: en la app de Android, el WebView achicaba toda la interfaz */
+html, body { max-width: 100%; overflow-x: clip; }
+.escena > *, .closet, .escenario { min-width: 0; }
 /* una columna (tablet, teléfono): la página se desplaza entera; el closet no queda en una franja con su propio scroll */
 @media (max-width: 860px) {
   .escena { grid-template-columns: 1fr; grid-auto-rows: auto; flex: none; }
@@ -568,6 +626,11 @@ img { -webkit-user-drag: none; user-select: none; }
   .marca > span:not(.marca-icono) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: inset(50%); }
   .barra-acciones { gap: 6px; min-width: 0; }
   .barra-acciones .boton { padding: 8px 12px; font-size: 14px; }
+}
+@media (max-width: 560px) {
+  /* el menú de mantener apretado sale desde abajo, como en el teléfono */
+  .menu-caja { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; max-width: none; padding: 12px 12px 16px; }
+  .menu-botones button { padding: 14px 12px; font-size: 15px; }
 }
 @media (max-width: 380px) {
   .barra-acciones .boton { padding: 7px 10px; font-size: 13px; gap: 4px; }

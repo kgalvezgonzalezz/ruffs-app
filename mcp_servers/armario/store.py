@@ -156,6 +156,8 @@ def _conn() -> sqlite3.Connection:
         c.execute("ALTER TABLE prendas ADD COLUMN lado TEXT DEFAULT ''")
     if "tipo" not in columnas:                      # bases de antes de separar pantalón, bermuda, falda…
         c.execute("ALTER TABLE prendas ADD COLUMN tipo TEXT DEFAULT ''")
+    if "deseo" not in columnas:                     # lista de deseos: ropa que aún no tienes
+        c.execute("ALTER TABLE prendas ADD COLUMN deseo INTEGER DEFAULT 0")
     if "medidas" not in {r[1] for r in c.execute("PRAGMA table_info(pruebas)")}:
         c.execute("ALTER TABLE pruebas ADD COLUMN medidas TEXT DEFAULT ''")
     col_pruebas = {r[1] for r in c.execute("PRAGMA table_info(pruebas)")}
@@ -358,13 +360,15 @@ def _prenda_dict(r: sqlite3.Row) -> dict[str, Any]:
     else:
         d["tipo"] = ""
         d["nombre_categoria"] = cat.get("nombre", d["categoria"])
+    d["deseo"] = bool(d.get("deseo"))   # en la lista de deseos: aún no la tienes, pero te la puedes probar
     d["url"] = "/api/armario/archivo/prendas/" + (d.get("recorte") or d["original"])
     d["url_original"] = "/api/armario/archivo/prendas/" + d["original"]
     return d
 
 
 def guardar_prenda(datos: bytes, nombre: str, categoria: str, color: str = "", notas: str = "",
-                   recortar: bool = True, lado: str = "", tipo: str = "") -> dict[str, Any]:
+                   recortar: bool = True, lado: str = "", tipo: str = "", deseo: bool = False) -> dict[str, Any]:
+    """deseo=True la guarda en la lista de deseos (no en el closet) hasta que la pases a tu armario."""
     cat = normalizar_categoria(categoria)
     lado = normalizar_lado(cat, lado)
     if cat == "inferior":     # «pantalón», «bermuda»… como categoría, o el tipo aparte
@@ -390,10 +394,10 @@ def guardar_prenda(datos: bytes, nombre: str, categoria: str, color: str = "", n
         _achicar(rec, MAX_LADO_RECORTE).save(carpeta / recorte, "PNG", optimize=True)
     with _conn() as c:
         c.execute(
-            "INSERT INTO prendas (id, nombre, categoria, color, notas, original, recorte, huella, ajuste, creada, lado, tipo)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO prendas (id, nombre, categoria, color, notas, original, recorte, huella, ajuste, creada, lado, tipo,"
+            " deseo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (pid, nombre, cat, str(color or "")[:40], str(notas or "")[:300], original, recorte,
-             _huella(datos), "{}", _ahora(), lado, tipo),
+             _huella(datos), "{}", _ahora(), lado, tipo, 1 if deseo else 0),
         )
     return obtener_prenda(pid)
 
@@ -406,13 +410,18 @@ def obtener_prenda(pid: str) -> dict[str, Any]:
     return _prenda_dict(r)
 
 
-def listar_prendas(categoria: str = "") -> list[dict[str, Any]]:
+def listar_prendas(categoria: str = "", deseo: bool | None = None) -> list[dict[str, Any]]:
+    """deseo=None: todas; False: solo el closet; True: solo la lista de deseos."""
+    donde, vals = [], []
+    if categoria:
+        donde.append("categoria = ?")
+        vals.append(normalizar_categoria(categoria))
+    if deseo is not None:
+        donde.append("COALESCE(deseo, 0) = ?")
+        vals.append(1 if deseo else 0)
     with _conn() as c:
-        if categoria:
-            filas = c.execute("SELECT * FROM prendas WHERE categoria = ? ORDER BY creada DESC",
-                              (normalizar_categoria(categoria),)).fetchall()
-        else:
-            filas = c.execute("SELECT * FROM prendas ORDER BY creada DESC").fetchall()
+        filas = c.execute("SELECT * FROM prendas%s ORDER BY creada DESC" % (" WHERE " + " AND ".join(donde) if donde else ""),
+                          vals).fetchall()
     return [_prenda_dict(r) for r in filas]
 
 
@@ -423,11 +432,13 @@ def actualizar_prenda(pid: str, **campos: Any) -> dict[str, Any]:
         crudo = _sin_tildes(str(campos["categoria"]).lower())
         if crudo in {_sin_tildes(a) for al in _ALIAS_TIPO.values() for a in al} | set(TIPOS_ABAJO):
             campos = {**campos, "tipo": crudo}          # «categoria: bermuda» también cambia el tipo
-    for k in ("nombre", "categoria", "color", "notas", "ajuste", "lado", "tipo"):
+    for k in ("nombre", "categoria", "color", "notas", "ajuste", "lado", "tipo", "deseo"):
         if k not in campos or campos[k] is None:
             continue
         v = campos[k]
-        if k == "tipo":
+        if k == "deseo":                        # pasarla de la lista de deseos a tu armario (o al revés)
+            v = 1 if v else 0
+        elif k == "tipo":
             if normalizar_categoria(campos.get("categoria") or actual["categoria"]) != "inferior":
                 continue
             v = normalizar_tipo(v) or "pantalon"

@@ -32,6 +32,7 @@ class EditarPrenda(BaseModel):
     lado: Optional[str] = Field(None, max_length=12)
     tipo: Optional[str] = Field(None, max_length=20)
     ajuste: Optional[Dict[str, float]] = None
+    deseo: Optional[bool] = None          # False: pasarla de la lista de deseos a tu armario
 
 
 class Probar(BaseModel):
@@ -275,11 +276,11 @@ def setup_armario_routes() -> APIRouter:
     @router.post("/prendas")
     async def subir_prenda(archivo: UploadFile = File(...), nombre: str = Form(""),
                            categoria: str = Form(...), color: str = Form(""), notas: str = Form(""),
-                           lado: str = Form(""), tipo: str = Form("")):
+                           lado: str = Form(""), tipo: str = Form(""), deseo: bool = Form(False)):
         datos = await _leer(archivo)
         try:
             return await run_in_threadpool(lambda: store.guardar_prenda(datos, nombre, categoria, color, notas,
-                                                                        lado=lado, tipo=tipo))
+                                                                        lado=lado, tipo=tipo, deseo=deseo))
         except ValueError as e:
             raise HTTPException(400, str(e))
 

@@ -145,8 +145,9 @@
     const cuerpo = crear('div', 'tarjeta-cuerpo');
     const foto = crear('div', 'tarjeta-foto');
     const img = crear('img');
-    img.src = p.url; img.alt = p.nombre; img.loading = 'lazy';
+    img.src = p.url; img.alt = p.nombre; img.loading = 'lazy'; img.draggable = false;
     foto.appendChild(img);
+    if (p.deseo) { t.classList.add('deseo'); t.appendChild(crear('span', 'deseo-cinta', '♡ Deseo')); t.title = 'Probármela · mantén apretada para más opciones'; }
     const info = crear('div', 'tarjeta-info');
     info.appendChild(crear('div', 'tarjeta-nombre', p.nombre));
     const meta = crear('div', 'tarjeta-meta', nombreCategoria(p));
@@ -154,7 +155,7 @@
     info.appendChild(meta);
     cuerpo.append(foto, info);
     const borrar = crear('button', 'tarjeta-borrar', '✕');
-    borrar.type = 'button'; borrar.title = 'Borrar del closet'; borrar.setAttribute('aria-label', `Borrar ${p.nombre}`);
+    borrar.type = 'button'; borrar.title = p.deseo ? 'Borrar de la lista de deseos' : 'Borrar del closet'; borrar.setAttribute('aria-label', `Borrar ${p.nombre}`);
     borrar.addEventListener('click', e => { e.stopPropagation(); borrarPrenda(p, t); });
     t.append(borrar, cuerpo);
     const accion = () => alternar(p.id, img);
@@ -176,7 +177,7 @@
   }
 
   function pintarCloset() {
-    const lista = S.prendas.filter(p => !S.filtro || grupoDe(p) === S.filtro);
+    const lista = S.prendas.filter(p => !p.deseo && (!S.filtro || grupoDe(p) === S.filtro));
     const ropa = lista.filter(p => !['accesorios', 'calzado'].includes(grupoDe(p)));
     const accesorios = lista.filter(p => grupoDe(p) === 'accesorios');
     const zapatos = lista.filter(p => grupoDe(p) === 'calzado');
@@ -191,14 +192,23 @@
     el.rejilla.replaceChildren(...hijos);
     const barra = $('.barra-colgador');
     if (barra) barra.hidden = !ropa.length;
+    const enCloset = S.prendas.filter(p => !p.deseo).length;
     el.vacioCloset.hidden = S.prendas.length > 0;
-    el.rejilla.hidden = S.prendas.length === 0;
-    el.contador.textContent = S.prendas.length;
+    el.rejilla.hidden = enCloset === 0;
+    el.contador.textContent = enCloset;
+    // la lista de deseos: lo que aún no tienes (también se filtra por categoría)
+    const deseos = S.prendas.filter(p => p.deseo);
+    const visibles = deseos.filter(p => !S.filtro || grupoDe(p) === S.filtro);
+    $('#rejilla-deseos').replaceChildren(...visibles.map(tarjeta));
+    $('#contador-deseos').textContent = deseos.length;
+    $('#deseos-nota').textContent = deseos.length
+      ? 'Ropa que aún no tienes: pruébatela antes de comprarla. Mantén apretada una prenda para pasarla a tu armario o eliminarla.'
+      : 'Agrega ropa que aún no tienes para ver cómo te queda antes de comprarla.';
   }
 
   function marcarTarjetas() {
     const puestas = new Set(S.puestas.values());
-    el.rejilla.querySelectorAll('.tarjeta').forEach(t => t.classList.toggle('puesta-ya', puestas.has(t.dataset.id)));
+    $('.closet').querySelectorAll('.tarjeta').forEach(t => t.classList.toggle('puesta-ya', puestas.has(t.dataset.id)));
   }
 
   function saltoContador() {
@@ -406,7 +416,7 @@
     const req = (S.categorias[p.categoria] || {}).requiere;
     if (req && !S.puestas.has(req)) {
       aviso(`${p.nombre} va con camisa: ponte primero una camisa o polera`, 'error');
-      const t = el.rejilla.querySelector(`.tarjeta[data-id="${id}"]`);
+      const t = $('.closet').querySelector(`.tarjeta[data-id="${id}"]`);
       if (t && !REDUCIR) t.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 320 });
       return;
     }
@@ -821,6 +831,7 @@
     el.bloqueOutfits.hidden = !S.outfits.length;
     el.outfits.replaceChildren(...S.outfits.map((o, i) => {
       const c = crear('div', 'outfit');
+      c.dataset.id = o.id;
       c.style.animationDelay = (i * 50) + 'ms';
       c.tabIndex = 0;
       c.setAttribute('role', 'button');
@@ -828,12 +839,7 @@
       o.prendas.slice(0, 4).forEach(id => { const p = prenda(id); if (p) { const m = crear('img'); m.src = p.url; m.alt = ''; minis.appendChild(m); } });
       const borrar = crear('button', '', '✕');
       borrar.type = 'button'; borrar.title = 'Borrar outfit';
-      borrar.addEventListener('click', async e => {
-        e.stopPropagation();
-        if (!(await confirmar('¿Borrar el outfit?', `«${o.nombre}» se borra; las prendas siguen en tu closet.`))) return;
-        try { await api(`/outfits/${o.id}`, { method: 'DELETE' }); S.outfits = S.outfits.filter(x => x.id !== o.id); pintarOutfits(); }
-        catch (err) { aviso(err.message, 'error'); }
-      });
+      borrar.addEventListener('click', e => { e.stopPropagation(); borrarOutfit(o); });
       c.append(minis, crear('span', '', o.nombre));
       if (o.costo_usd > 0) {
         const k = crear('span', 'outfit-costo', fmtCosto(o.costo_usd));
@@ -848,6 +854,12 @@
     }));
   }
 
+  async function borrarOutfit(o) {
+    if (!(await confirmar('¿Borrar el outfit?', `«${o.nombre}» se borra; las prendas siguen en tu closet.`))) return;
+    try { await api(`/outfits/${o.id}`, { method: 'DELETE' }); S.outfits = S.outfits.filter(x => x.id !== o.id); pintarOutfits(); }
+    catch (err) { aviso(err.message, 'error'); }
+  }
+
   async function usarOutfit(o) {
     ponerVista('2d');
     if (o.por_dentro !== undefined && o.por_dentro !== null) ponerFajado(o.por_dentro, true);
@@ -855,7 +867,7 @@
     for (const id of [...S.puestas.values()]) quitar(id, true);
     await esperar(REDUCIR ? 0 : 260);
     for (const id of o.prendas) {
-      const img = el.rejilla.querySelector(`.tarjeta[data-id="${id}"] img`);
+      const img = $('.closet').querySelector(`.tarjeta[data-id="${id}"] img`);
       poner(id, img);
       await esperar(REDUCIR ? 0 : 160);
     }
@@ -867,6 +879,118 @@
       cambioDeOutfit();
     }
   }
+
+  // ─── mantener apretado: menú para eliminar, o pasar al armario lo de la lista de deseos ─────
+  const MANTENER_MS = 550;
+  let apriete = null;
+  let sinClick = false;
+
+  function objetivoMenu(nodo) {
+    if (!nodo || !nodo.closest || nodo.closest('.menu-prenda, dialog, .tarjeta-borrar, .casillero-quitar')) return null;
+    const t = nodo.closest('.tarjeta');
+    if (t && t.dataset.id && prenda(t.dataset.id)) return { tipo: 'prenda', id: t.dataset.id, el: t };
+    const c = nodo.closest('.casillero.lleno');
+    if (c && c.dataset.id && prenda(c.dataset.id)) return { tipo: 'prenda', id: c.dataset.id, el: c, casillero: true };
+    const o = nodo.closest('.outfit');
+    if (o && o.dataset.id && S.outfits.some(x => x.id === o.dataset.id)) return { tipo: 'outfit', id: o.dataset.id, el: o };
+    return null;
+  }
+
+  function cancelarApriete() {
+    if (!apriete) return;
+    clearTimeout(apriete.timer);
+    apriete.obj.el.classList.remove('apretando');
+    apriete = null;
+  }
+
+  function botonMenu(texto, accion, peligro = false) {
+    const b = crear('button', peligro ? 'peligro' : '', texto);
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.addEventListener('click', () => { cerrarMenu(); accion(); });
+    return b;
+  }
+
+  function abrirMenu(obj, x, y) {
+    const caja = $('#menu-caja');
+    const foto = $('#menu-foto');
+    let botones = [];
+    if (obj.tipo === 'prenda') {
+      const p = prenda(obj.id);
+      foto.src = p.url; foto.hidden = false;
+      $('#menu-nombre').textContent = p.nombre;
+      $('#menu-detalle').textContent = p.deseo ? 'En tu lista de deseos' : nombreCategoria(p);
+      if (p.deseo) botones.push(botonMenu('＋  Agregar a mi armario', () => alArmario(p)));
+      if ([...S.puestas.values()].includes(p.id)) botones.push(botonMenu('↩  Quitármela', () => quitar(p.id)));
+      else botones.push(botonMenu('✦  Probármela', () => alternar(p.id, obj.el.querySelector('img'))));
+      botones.push(botonMenu('🗑  Eliminar prenda', () => borrarPrenda(p, $('.closet').querySelector(`.tarjeta[data-id="${p.id}"]`) || obj.el), true));
+    } else {
+      const o = S.outfits.find(x => x.id === obj.id);
+      foto.hidden = true;
+      $('#menu-nombre').textContent = o.nombre;
+      $('#menu-detalle').textContent = `Outfit · ${o.prendas.length} prendas`;
+      botones = [botonMenu('✦  Ponérmelo', () => usarOutfit(o)), botonMenu('🗑  Eliminar outfit', () => borrarOutfit(o), true)];
+    }
+    $('#menu-botones').replaceChildren(...botones);
+    const menu = $('#menu-prenda');
+    menu.hidden = false;
+    // junto al dedo, sin salirse de la pantalla (en el teléfono sale desde abajo, por CSS)
+    const r = caja.getBoundingClientRect();
+    caja.style.left = Math.max(8, Math.min(x - 20, innerWidth - r.width - 8)) + 'px';
+    caja.style.top = Math.max(8, Math.min(y + 8, innerHeight - r.height - 8)) + 'px';
+    botones[0].focus({ preventScroll: true });
+    if (navigator.vibrate) { try { navigator.vibrate(18); } catch (_) { /* sin vibración */ } }
+  }
+
+  function cerrarMenu() { $('#menu-prenda').hidden = true; }
+
+  async function alArmario(p) {
+    try {
+      const n = await api(`/prendas/${p.id}`, json({ deseo: false }, 'PATCH'));
+      const t = $('#rejilla-deseos').querySelector(`.tarjeta[data-id="${p.id}"]`);
+      if (t && !REDUCIR) { t.classList.add('saliendo'); await esperar(430); }
+      S.prendas = S.prendas.map(x => (x.id === p.id ? n : x));
+      pintarCloset();
+      marcarTarjetas();
+      saltoContador();
+      aviso(`«${p.nombre}» ya está en tu armario ✓`, 'ok');
+    } catch (e) { aviso(e.message, 'error'); }
+  }
+
+  document.addEventListener('pointerdown', e => {
+    if (e.button || !$('#menu-prenda').hidden) return;
+    const obj = objetivoMenu(e.target);
+    if (!obj) return;
+    cancelarApriete();
+    const x0 = e.clientX, y0 = e.clientY;
+    obj.el.classList.add('apretando');
+    apriete = { obj, x0, y0, timer: setTimeout(() => {
+      const o = apriete && apriete.obj;
+      cancelarApriete();
+      if (!o) return;
+      sinClick = true;                // el «click» que llega al soltar no pone ni quita la prenda
+      setTimeout(() => { sinClick = false; }, 800);
+      abrirMenu(o, x0, y0);
+    }, MANTENER_MS) };
+  }, true);
+  document.addEventListener('pointermove', e => {
+    if (apriete && Math.hypot(e.clientX - apriete.x0, e.clientY - apriete.y0) > 10) cancelarApriete();
+  }, true);
+  ['pointerup', 'pointercancel', 'scroll'].forEach(ev => document.addEventListener(ev, cancelarApriete, true));
+  document.addEventListener('click', e => {
+    if (sinClick && !e.target.closest('.menu-prenda')) { sinClick = false; e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  // clic derecho en el computador (y el «mantener apretado» del navegador): el mismo menú
+  document.addEventListener('contextmenu', e => {
+    const obj = objetivoMenu(e.target);
+    if (!obj) return;
+    e.preventDefault();
+    if (!$('#menu-prenda').hidden) return;
+    cancelarApriete();
+    abrirMenu(obj, e.clientX, e.clientY);
+  });
+  $('#menu-prenda').addEventListener('click', e => { if (e.target.closest('[data-menu-cerrar]')) cerrarMenu(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#menu-prenda').hidden) cerrarMenu(); });
 
   // ─── borrar prenda ────────────────────────────────────────────────────────
   async function borrarPrenda(p, t) {
@@ -991,11 +1115,13 @@
       const p = await enviar(form, $('#enviar-prenda'), '/prendas', 'Quitando el fondo…');
       S.prendas.unshift(p);
       $('#modal-prenda').close();
-      form.reset(); limpiarPrenda(); mostrarLado();
+      form.reset(); limpiarPrenda(); mostrarLado(); pintarDestino();
       if (S.filtro && S.filtro !== p.grupo) { S.filtro = ''; pintarFiltros(); }
       pintarCloset();
       saltoContador();
-      aviso(p.recorte ? `«${p.nombre}» ya cuelga en tu closet` : `«${p.nombre}» guardada (sin quitar el fondo)`, 'ok');
+      if (p.deseo) $('#bloque-deseos').scrollIntoView({ behavior: REDUCIR ? 'auto' : 'smooth', block: 'nearest' });
+      aviso(p.deseo ? `«${p.nombre}» quedó en tu lista de deseos: tócala para probártela`
+        : p.recorte ? `«${p.nombre}» ya cuelga en tu closet` : `«${p.nombre}» guardada (sin quitar el fondo)`, 'ok');
     } catch (err) { aviso(err.message, 'error'); }
     finally { clearTimeout(lento); }
   });
@@ -1130,7 +1256,20 @@
     el.figura.addEventListener('pointercancel', () => { x0 = null; });
   })();
   document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
-  $('#btn-prenda').addEventListener('click', () => $('#modal-prenda').showModal());
+  function abrirSubida(deseo) {
+    const form = $('#form-prenda');
+    form.querySelector(`input[name=deseo][value="${deseo ? 'true' : 'false'}"]`).checked = true;
+    pintarDestino();
+    $('#modal-prenda').showModal();
+  }
+  function pintarDestino() {
+    const deseo = $('#form-prenda').querySelector('input[name=deseo]:checked').value === 'true';
+    $('#form-prenda h2').textContent = deseo ? 'A mi lista de deseos' : 'Nueva prenda';
+    $('#enviar-prenda').textContent = deseo ? 'Guardar en mi lista de deseos' : 'Guardar en mi closet';
+  }
+  $('#form-prenda').addEventListener('change', e => { if (e.target.name === 'deseo') pintarDestino(); });
+  $('#btn-prenda').addEventListener('click', () => abrirSubida(false));
+  $('#btn-deseo').addEventListener('click', () => abrirSubida(true));
   $('#btn-avatar').addEventListener('click', () => $('#modal-avatar').showModal());
   el.btnReal.addEventListener('click', () => verRealista(false));
   $('#btn-ia').addEventListener('click', () => verRealista(true));
