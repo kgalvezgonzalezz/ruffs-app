@@ -168,13 +168,23 @@ async def conversar(owner: Optional[str], req: Chat) -> Dict[str, Any]:
     hay_avatar = bool(await run_in_threadpool(store.obtener_avatar))
     msgs = estilistas.mensajes(req.estilista, [m.model_dump() for m in req.mensajes], prendas, req.puestas,
                                hay_avatar)
-    try:
-        crudo = await llm_call_async(url, model, msgs, temperature=0.7, max_tokens=900, headers=headers,
-                                     prompt_type="armario_estilista")
-    except Exception as e:  # noqa: BLE001
-        logger.warning("Estilista %s: %s", req.estilista, e)
-        raise HTTPException(502, "El modelo no respondió: %s" % str(e)[:200])
-    limpio = strip_think(crudo or "")
+    # Los modelos que «piensan» (p. ej. DeepSeek V4 en OpenRouter) gastaban los 900 tokens razonando y la
+    # respuesta llegaba vacía. Más margen, razonamiento corto y sin devolverlo; si igual llega vacía, un
+    # segundo intento con más espacio.
+    extra = {"reasoning": {"effort": "low", "exclude": True}} if "openrouter.ai" in (url or "") else None
+    limpio = ""
+    for intento, tope in enumerate((2400, 4800)):
+        try:
+            crudo = await llm_call_async(url, model, msgs, temperature=0.7, max_tokens=tope, headers=headers,
+                                         prompt_type="armario_estilista", extra_body=extra)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Estilista %s: %s", req.estilista, e)
+            raise HTTPException(502, "El modelo no respondió: %s" % str(e)[:200])
+        limpio = strip_think(crudo or "").strip()
+        if limpio:
+            break
+        logger.warning("Estilista %s: respuesta vacía de %s (intento %d, max_tokens=%d)", req.estilista, model,
+                       intento + 1, tope)
     texto, outfit = estilistas.separar_outfit(limpio, prendas)
     if not texto and not outfit:
         raise HTTPException(502, "El modelo respondió vacío. Prueba de nuevo.")

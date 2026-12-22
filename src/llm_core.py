@@ -1172,6 +1172,7 @@ async def llm_call_async(
     max_retries: int = LLMConfig.MAX_RETRIES,
     prompt_type: Optional[str] = None,
     _continuation_depth: int = 0,
+    extra_body: Optional[Dict] = None,
 ) -> str:
     """Asynchronous LLM call using httpx with connection pooling, timeout, retry logic, and performance logging.
 
@@ -1232,6 +1233,8 @@ async def llm_call_async(
             payload[tok_key] = max_tokens
         if provider == "openrouter":
             await _apply_openrouter_options(payload, model, max_tokens)
+        if extra_body:      # RUFFS: campos extra de la petición (p. ej. «reasoning» de OpenRouter)
+            payload.update(extra_body)
 
     if _is_host_dead(target_url):
         raise HTTPException(503, f"Upstream {_host_key(target_url)} marked unreachable (cooldown active)")

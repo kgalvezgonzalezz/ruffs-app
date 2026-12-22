@@ -287,6 +287,28 @@ def test_api_chat_estilista(A, monkeypatch):
         asyncio.run(rutas.conversar("usuario", req))
     assert e.value.status_code == 503
 
+    # un modelo que «piensa» y gasta los tokens razonando: en OpenRouter se pide razonamiento corto, y si
+    # la respuesta llega vacía se reintenta con más espacio antes de rendirse
+    llamadas = []
+
+    async def piensa_mucho(url, model, messages, **kw):
+        llamadas.append(kw)
+        return "" if len(llamadas) == 1 else "Ponte la camisa blanca."
+
+    monkeypatch.setattr(er, "resolve_endpoint", lambda *a, **k: ("https://openrouter.ai/api/v1/chat/completions", "deepseek/x", {}))
+    monkeypatch.setattr(lc, "llm_call_async", piensa_mucho)
+    r = asyncio.run(rutas.conversar("usuario", req))
+    assert r["texto"] == "Ponte la camisa blanca." and len(llamadas) == 2
+    assert llamadas[0]["extra_body"] == {"reasoning": {"effort": "low", "exclude": True}}
+    assert llamadas[0]["max_tokens"] >= 2000 and llamadas[1]["max_tokens"] > llamadas[0]["max_tokens"]
+
+    async def siempre_vacio(url, model, messages, **kw):
+        return "<think>solo pienso</think>"
+    monkeypatch.setattr(lc, "llm_call_async", siempre_vacio)
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(rutas.conversar("usuario", req))
+    assert "vacío" in e.value.detail
+
 
 def test_polera_por_dentro_o_por_fuera(A, monkeypatch):
     """Con la polera por dentro, la IA viste primero la polera y después el pantalón (que la tapa en la
