@@ -286,7 +286,7 @@ def test_api_chat_estilista(A, monkeypatch):
     req = rutas.Chat(estilista="formal", mensajes=[{"rol": "usuario", "texto": "¿Qué me pongo?"}])
     r = asyncio.run(rutas.conversar("usuario", req))
     assert r == {"texto": "Ponte la camisa blanca.", "outfit": [camisa["id"]], "por_dentro": None, "abrochado": None,
-                 "modelo": "modelo-x"}
+                 "paletas": [], "modelo": "modelo-x"}
     assert "Alejandro" in visto["msgs"][0]["content"] and visto["msgs"][-1]["content"] == "¿Qué me pongo?"
     from fastapi import HTTPException
     with pytest.raises(HTTPException):
@@ -317,6 +317,54 @@ def test_api_chat_estilista(A, monkeypatch):
     with pytest.raises(HTTPException) as e:
         asyncio.run(rutas.conversar("usuario", req))
     assert "vacío" in e.value.detail
+
+
+def test_ocultar_avatar(A):
+    """La foto del avatar se puede tapar en la app; se recuerda y la foto sigue disponible para la vista realista."""
+    store, _, _ = A
+    assert store.estado()["avatar_oculto"] is False
+    assert store.poner_avatar_oculto(True) is True and store.estado()["avatar_oculto"] is True
+    assert store.poner_avatar_oculto(False) is False and store.estado()["avatar_oculto"] is False
+
+
+def test_paleta_de_los_estilistas(A, monkeypatch):
+    """La paleta sale de una línea de texto (sin generar imágenes con IA) y solo cuando se habla de colores."""
+    import asyncio
+    from mcp_servers.armario import estilistas as est
+    linea = "PALETA: Verano | azul marino #1F2A44 (base), crema #efe6d2 (base), `rojo` #f00 (acento)"
+    texto, paletas = est.separar_paletas("Va sobria.\n\n%s\nOUTFIT: a1" % linea)
+    assert texto == "Va sobria.\n\nOUTFIT: a1" and len(paletas) == 1 and paletas[0]["titulo"] == "Verano"
+    assert paletas[0]["colores"] == [{"nombre": "azul marino", "hex": "#1f2a44", "rol": "base"},
+                                     {"nombre": "crema", "hex": "#efe6d2", "rol": "base"},
+                                     {"nombre": "rojo", "hex": "#ff0000", "rol": "acento"}]
+    assert len(est.separar_paletas("\n".join([linea] * 5))[1]) == 3
+    assert est.separar_paletas("Paleta: azul marino y crema") == ("Paleta: azul marino y crema", [])
+    assert est.REGLA_PALETA in est.instrucciones("formal", [], [], True)
+
+    sys.modules.pop("routes.armario_routes", None)
+    rutas = importlib.import_module("routes.armario_routes")
+
+    async def falso_llm(url, model, messages, **kw):
+        return linea
+    import src.endpoint_resolver as er
+    import src.llm_core as lc
+    monkeypatch.setattr(er, "resolve_endpoint", lambda *a, **k: ("http://x/v1/chat/completions", "m", {}))
+    monkeypatch.setattr(lc, "llm_call_async", falso_llm)
+
+    def pedir(*textos):
+        roles = ["usuario", "estilista"] * 3
+        msgs = [{"rol": roles[i], "texto": t} for i, t in enumerate(textos)]
+        return asyncio.run(rutas.conversar("usuario", rutas.Chat(estilista="formal", mensajes=msgs)))
+    r = pedir("Muéstrame la paleta de colores")
+    assert len(r["paletas"]) == 1 and r["texto"]
+    assert len(pedir("¿Qué uso?", "Tonos sobrios. ¿Te la muestro?", "Sí")["paletas"]) == 1
+    monkeypatch.setattr(lc, "llm_call_async", lambda *a, **k: _responder("Ponte algo.\n" + linea))
+    r = pedir("¿Qué me pongo?")                       # no la pidió: ni imagen ni la línea suelta en el texto
+    assert r["paletas"] == [] and r["texto"] == "Ponte algo."
+
+
+async def _responder(texto):
+    return texto
 
 
 def test_siempre_considerar(A, monkeypatch):
@@ -448,7 +496,9 @@ def test_armario_en_android(A):
     assert "x.upload.onprogress" in js and "Subiendo…" in js
     css = (ROOT / "static" / "css" / "armario.css").read_text(encoding="utf-8")
     final = css[css.index("Teléfono y tablet"):]          # al final, para mandar sobre lo de arriba
-    assert ".rejilla { flex: none; max-height: none; overflow: visible" in final
+    # con muchos deseos y outfits el closet no se encoge: cada bloque ocupa lo suyo y la página se desplaza
+    assert ".closet > * { flex: none; }" in final and ".rejilla { min-height: 0; max-height: none; overflow: visible; }" in final
+    assert "@media (max-height: 560px) and (min-width: 600px)" in final      # teléfono acostado
     assert "@media (max-width: 560px)" in final and ".barra-acciones .boton" in final
     assert "grid-template-columns: minmax(0, 1fr)" in css and "repeat(2, minmax(0, 1fr))" in css
 

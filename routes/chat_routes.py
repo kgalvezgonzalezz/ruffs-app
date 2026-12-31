@@ -529,6 +529,18 @@ def setup_chat_routes(
             except Exception as _vt_err:  # noqa: BLE001
                 logger.debug("voice_turn: %s", _vt_err)
 
+        # RUFFS: «Detente» en un chat que espera un karaoke lo cancela de verdad.
+        try:
+            from src import karaoke_chat
+            _nota = await asyncio.to_thread(karaoke_chat.detener, message, session)
+            if _nota:
+                _msg = {"role": "system", "content": _nota}
+                if chat_mode == "agent":
+                    _msg["_protected"] = True   # agent_loop no lo recorta (y quita la marca antes de enviar)
+                ctx.messages.insert(max(0, len(ctx.messages) - 1), _msg)
+        except Exception as _kd_err:  # noqa: BLE001
+            logger.warning("karaoke_chat.detener: %s", _kd_err)
+
         _research_flags = {"do": do_research}  # Mutable container for generator scope
 
         # Query active document — prefer explicit ID from frontend, fall back to session lookup
@@ -890,6 +902,7 @@ def setup_chat_routes(
                 return
             elif chat_mode == "chat":
                 _chat_start = time.time()
+                _penso = False       # RUFFS: el modelo razonó (aunque no conteste)
                 _answered_by = None  # set if the selected model failed and a fallback answered
                 # ── Chat mode: call stream_llm directly, NO tools, NO document access ──
                 try:
@@ -915,7 +928,9 @@ def setup_chat_routes(
                                     # Forward them so the client can show a thinking
                                     # indicator, but don't fold them into the saved
                                     # reply (mirrors the rewrite path below).
-                                    if not data.get("thinking"):
+                                    if data.get("thinking"):
+                                        _penso = True
+                                    else:
                                         full_response += data["delta"]
                                         _stream_set(session, partial=full_response)
                                     yield chunk
@@ -949,6 +964,14 @@ def setup_chat_routes(
                         elif chunk.startswith("event: "):
                             yield chunk
                         elif chunk == "data: [DONE]\n\n":
+                            # RUFFS: solo pensó y no contestó (típico cuando quería usar una
+                            # herramienta): sin esto se veía su razonamiento como respuesta y
+                            # no se guardaba nada.
+                            if _penso and not full_response.strip():
+                                _aviso = ("El modelo pensó, pero no llegó a responder. En modo Chat no tiene herramientas: "
+                                          "si tu petición las necesita, cambia a **Agente** y vuelve a enviarla.")
+                                full_response = _aviso
+                                yield f'data: {json.dumps({"delta": _aviso})}\n\n'
                             # Generate fallback metrics if LLM didn't send usage
                             if not last_metrics and full_response:
                                 _elapsed = time.time() - _chat_start

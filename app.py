@@ -153,6 +153,7 @@ app.add_middleware(_RequestTimeoutMiddleware)
 
 # ========= AUTH =========
 from routes.auth_routes import setup_auth_routes, SESSION_COOKIE
+from routes.recovery_routes import RUTAS_SIN_SESION as _RECOVERY_PUBLIC, setup_recovery_routes
 
 auth_manager = AuthManager()
 app.state.auth_manager = auth_manager
@@ -172,6 +173,8 @@ if AUTH_ENABLED:
         "/api/auth/login",
         "/api/auth/logout",
         "/api/auth/status",
+        # RUFFS: «Olvidé mi contraseña»; cada ruta exige su propia prueba (ver recovery_routes)
+        *_RECOVERY_PUBLIC,
         "/api/auth/features",
         "/api/auth/settings",
         "/api/auth/integrations/presets",
@@ -997,6 +1000,7 @@ webhook_manager = WebhookManager(api_key_manager=api_key_manager)
 # Auth
 auth_router = setup_auth_routes(auth_manager)
 app.include_router(auth_router)
+app.include_router(setup_recovery_routes(auth_manager))
 
 # Uploads
 from routes.upload_routes import setup_upload_routes

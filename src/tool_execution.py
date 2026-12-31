@@ -1359,6 +1359,13 @@ async def execute_tool_block(
                 args = {}
             desc = f"mcp: {tool}"
             result = await mcp.call_tool(tool, args)
+            if tool.startswith("mcp__karaoke__"):
+                # RUFFS: entrega el video en el chat y avisa al terminar.
+                try:
+                    from src import karaoke_chat
+                    result = await asyncio.to_thread(karaoke_chat.despues, tool, result, session_id, owner)
+                except Exception as e:  # nunca rompe la herramienta
+                    logger.warning("karaoke_chat: %s", e)
         else:
             desc = f"mcp: {tool}"
             result = {"error": "MCP manager not available", "exit_code": 1}

@@ -1182,6 +1182,12 @@ function initializeEventListeners() {
     .then(r => r.json())
     .then(d => {
       window._isAdmin = !!d.is_admin;
+      // RUFFS: avisar si la contraseña se cambió con «Olvidé mi contraseña»
+      if (d.authenticated) {
+        import('./js/codigosRecuperacion.js')
+          .then(m => m.avisarSiSeRestablecio(() => settingsModule.open('account')))
+          .catch(() => {});
+      }
       if (d.is_admin && userBarAdmin) userBarAdmin.style.display = '';
       const userBarName = el('user-bar-name');
       const userBarAvatar = el('user-bar-avatar');

@@ -217,7 +217,7 @@ Odysseus cortaba el bucle a las 20 rondas **sin avisar**. RUFFS usa 60
 | Archivo | Contenido |
 |---|---|
 | `app.db` | SQLite: sesiones, mensajes, documentos, endpoints de modelos (claves cifradas), servidores MCP, tareas, calendario… |
-| `auth.json` | Usuarios y hashes de contraseña (bcrypt), 2FA. |
+| `auth.json` | Usuarios y hashes de contraseña (bcrypt), 2FA y resúmenes de los códigos de recuperación (`core/recovery.py`). |
 | `settings.json` | Ajustes de la app (modelo por defecto, búsqueda, voz…). |
 | `chromadb/` | Vectores de memoria y RAG. |
 | `cache/openrouter_models.json` | Catálogo de modelos de OpenRouter (se refresca cada 6 h). |

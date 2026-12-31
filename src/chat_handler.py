@@ -116,8 +116,11 @@ class ChatHandler:
         youtube_transcripts: List[str] = []
 
         has_youtube = False
+        # RUFFS: si el enlace es para descargarlo o hacer un karaoke, no se pide un resumen del video.
+        from src.action_intents import youtube_para_usar
+        _usar_video = youtube_para_usar(message)
         for url in urls:
-            if is_youtube_url(url):
+            if is_youtube_url(url) and not _usar_video:
                 video_id = extract_youtube_id(url)
                 if not video_id:
                     continue

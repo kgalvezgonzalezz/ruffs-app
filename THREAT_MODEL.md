@@ -36,7 +36,12 @@ Non-admin defaults are in `core/auth.py:DEFAULT_PRIVILEGES`. Tool enforcement is
 ## Authentication
 
 - **Sessions:** bcrypt passwords, 7-day session tokens stored atomically in `data/sessions.json` via `core/atomic_io.py`.
-- **2FA:** TOTP with 8 single-use backup codes. Verified after password check, before session issuance.
+- **2FA:** TOTP with 8 single-use backup codes (stored as salted scrypt hashes). Verified after password check, before session issuance.
+- **Password recovery** (`core/recovery.py`, `routes/recovery_routes.py`): there is no e-mail link, because the agent can read the user's mail. A reset needs one of:
+  - *This computer:* the OS identity prompt (`core/identidad_sistema.py`: Windows Hello or the Windows password, macOS administrator prompt, polkit). Only offered to direct loopback requests with a local `Host`/`Origin` and no proxy headers.
+  - *A code:* 100-bit, single use, SHA-256 at rest. Personal recovery codes, a 15-minute administrator code, or a 15-minute code from `scripts/recuperar_contrasena.py`, which requires a real console and the OS password.
+  - 2FA is still required; only the OS prompt or the terminal command may remove it. A reset revokes every browser session (not API tokens) and is shown to the user on next sign-in.
+  - Anyone who can already write to `data/` as the RUFFS user can edit `auth.json`; recovery does not try to defend against that.
 - **Reserved usernames:** `internal-tool`, `api`, `demo`, `system` cannot be registered or renamed into. Defined in `core/auth.py:RESERVED_USERNAMES`.
   - `internal-tool` is security-critical: `core/middleware.py:require_admin` treats any request where `request.state.current_user == "internal-tool"` as the in-process tool loopback and grants admin unconditionally. A real account with that name would silently pass every `require_admin` check.
 - **Orphan sessions:** `validate_token` re-checks that the user record still exists on every call. A deleted user's cookie is dropped on next request rather than continuing to authenticate.

@@ -25,6 +25,13 @@ vosk>=0.3.44
 # torch, ~50 MB). Corre en un proceso aparte con CPU limitada; el modelo se
 # descarga la primera vez (services/stt/whisper_local.py).
 faster-whisper>=1.1
+# RUFFS: MCP yt-dlp — descargar video y audio de enlaces (Unlicense). yt-dlp-ejs: lo que YouTube exige además
+# de un motor de JavaScript (Node.js, Deno o Bun).
+yt-dlp>=2026.12.12
+yt-dlp-ejs>=0.9.0
+# RUFFS: karaoke — leer y escribir audio y video sin instalar FFmpeg (BSD-3; ya venía con faster-whisper)
+av>=12
+onnxruntime
 # RUFFS: voz natural gratis (voces neuronales de Microsoft Edge, sin key);
 # LGPL-3.0, se usa como librería sin modificar.
 edge-tts>=7.0

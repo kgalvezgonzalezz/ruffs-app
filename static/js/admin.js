@@ -3,6 +3,7 @@
 
 import uiModule from './ui.js';
 import settingsModule from './settings.js';
+import { ayudarAUsuario } from './codigosRecuperacion.js';
 import { providerLogo } from './providers.js';
 import { sortModelObjects } from './modelSort.js';
 import { authorizeButton, bindAuthorize } from './mcpAuth.js';
@@ -37,6 +38,7 @@ async function loadUsers() {
     if (res.status === 401 || res.status === 403) { list.innerHTML = '<div class="admin-empty">Access denied</div>'; return; }
     const data = await res.json();
     if (!data.users || data.users.length === 0) { list.innerHTML = '<div class="admin-empty">No users found</div>'; return; }
+    const yo = (await fetch('/api/auth/status', { credentials: 'same-origin' }).then(r => r.json()).catch(() => ({}))).username;
     list.innerHTML = '';
     data.users.forEach(u => {
       const row = document.createElement('div');
@@ -44,7 +46,7 @@ async function loadUsers() {
 
       // Header: name + badges + delete
       const header = document.createElement('div');
-      header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;cursor:pointer;padding:4px 0;';
+      header.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;cursor:pointer;padding:4px 0;';
       const initial = u.username.charAt(0).toUpperCase();
       header.innerHTML = `
         <div class="admin-user-info">
@@ -54,7 +56,8 @@ async function loadUsers() {
             ${u.is_admin ? '<span class="admin-badge" style="margin-left:6px;">ADMIN</span>' : '<span style="font-size:10px;opacity:0.4;display:block;">Click to manage privileges</span>'}
           </div>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
+        <div style="display:flex;gap:8px;align-items:center;margin-left:auto;">
+          ${u.username === yo ? '' : `<button class="admin-btn-sm" data-adm-recover-user="${esc(u.username)}" style="font-size:11px;" title="Crear un código para que elija una contraseña nueva">Olvidó su contraseña</button>`}
           <button class="admin-btn-sm" data-adm-rename-user="${esc(u.username)}" style="font-size:11px;">Rename</button>
           ${u.is_admin ? '' : `<button class="admin-btn-delete" data-adm-del-user="${esc(u.username)}" style="font-size:11px;">Remove</button>`}
           ${u.is_admin ? '' : '<svg class="admin-user-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.3;transition:transform 0.2s,opacity 0.2s;"><polyline points="6 9 12 15 18 9"/></svg>'}
@@ -109,7 +112,7 @@ async function loadUsers() {
         // Toggle panel visibility + rotate chevron + load models
         let _modelsLoaded = false;
         header.addEventListener('click', (e) => {
-          if (e.target.closest('.admin-btn-delete, [data-adm-rename-user]')) return;
+          if (e.target.closest('.admin-btn-delete, [data-adm-rename-user], [data-adm-recover-user]')) return;
           privPanel.classList.toggle('hidden');
           const chevron = header.querySelector('.admin-user-chevron');
           if (chevron) {
@@ -145,6 +148,11 @@ async function loadUsers() {
           else input.addEventListener('change', handler);
         });
       }
+
+      row.querySelector('[data-adm-recover-user]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ayudarAUsuario(u.username);
+      });
 
       // Rename button
       const renameBtn = row.querySelector('[data-adm-rename-user]');

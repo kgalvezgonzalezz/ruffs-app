@@ -262,6 +262,43 @@
   }
   @keyframes login-spin { to { transform: rotate(360deg); } }
 
+  /* ── RUFFS: ¿Olvidaste tu contraseña? ── */
+  [hidden] { display: none !important; }
+  .olvide { text-align: center; margin-top: 1rem; font-size: 0.85rem; }
+  .enlace {
+    display: inline; width: auto; padding: 6px 4px; background: none; border: none; box-shadow: none;
+    color: var(--red); font: inherit; font-size: 0.85rem; font-weight: 400; cursor: pointer;
+  }
+  .enlace:hover { background: none; text-decoration: underline; }
+  .skin-prisma .enlace { color: var(--accent-2, var(--red)); }
+  .listo { color: var(--green, #4caf50); font-size: 0.85rem; margin-bottom: 0.9rem; text-align: center; }
+  .rec-titulo { font-size: 1.05rem; font-weight: 600; margin-bottom: 0.4rem; }
+  .rec-texto { font-size: 0.85rem; line-height: 1.5; margin-bottom: 1rem; color: color-mix(in srgb, var(--fg) 70%, transparent); }
+  .rec-opcion {
+    display: block; text-align: left; margin-bottom: 0.6rem; padding: 0.8rem 0.9rem;
+    background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg);
+    border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
+    border-radius: calc(10px * var(--radius-scale, 1)); font-family: inherit; font-size: 0.92rem;
+  }
+  .rec-opcion:hover { background: color-mix(in srgb, var(--red) 14%, transparent); border-color: var(--red); }
+  .rec-opcion small { display: block; margin-top: 3px; font-size: 0.78rem; font-weight: 400; line-height: 1.4; color: color-mix(in srgb, var(--fg) 65%, transparent); }
+  .rec-ayuda { margin-top: 0.9rem; font-size: 0.82rem; line-height: 1.5; color: color-mix(in srgb, var(--fg) 70%, transparent); }
+  .rec-ayuda summary { cursor: pointer; padding: 4px 0; }
+  .rec-ayuda li { margin: 0 0 0.5rem 1.1rem; }
+  .rec-ayuda code { font-size: 0.78rem; overflow-wrap: anywhere; user-select: all; }
+  .rec-espera { text-align: center; padding: 0.6rem 0 0.9rem; }
+  .rec-espera .login-spinner { width: 26px; height: 26px; }
+  .rec-casilla { display: flex; gap: 8px; align-items: flex-start; font-size: 0.82rem; line-height: 1.4; margin: -0.4rem 0 1rem; cursor: pointer; }
+  .rec-casilla input.remember-check { flex: none; width: 16px; height: 16px; margin-top: 1px; accent-color: var(--red); }
+  #recuperar select {
+    width: 100%; padding: 0.6rem 0.8rem; margin-bottom: 1rem; font: inherit; font-size: 16px;
+    background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: calc(8px * var(--radius-scale, 1));
+  }
+  #recCodigoTexto { text-transform: uppercase; }
+  .rec-volver { text-align: center; margin-top: 0.8rem; }
+  .rec-nota { margin-top: 0.7rem; text-align: center; font-size: 0.78rem; color: color-mix(in srgb, var(--fg) 60%, transparent); }
+  body { padding-bottom: 2.5rem; }
+
   /* ── RUFFS Prisma ── */
   .skin-prisma body { font-family: 'Manrope', 'Segoe UI', system-ui, sans-serif; }
   .skin-prisma .card {
@@ -301,6 +338,7 @@
   <p class="setup-note" id="setupNote" style="display:none"></p>
 
   <div class="error" id="error" role="alert" aria-live="assertive"></div>
+  <p class="listo" id="recListo" role="status" hidden></p>
 
   <form id="authForm" autocomplete="on">
     <label for="username">Usuario</label>
@@ -332,6 +370,69 @@
 
     <button type="submit" id="submitBtn">Entrar</button>
   </form>
+
+  <div class="olvide" id="olvideArea" hidden>
+    <button type="button" class="enlace" id="olvideBtn">¿Olvidaste tu contraseña?</button>
+  </div>
+
+  <section id="recuperar" hidden>
+    <div data-paso="elegir">
+      <h2 class="rec-titulo">Recuperar el acceso</h2>
+      <p class="rec-texto">Demuestra que la cuenta es tuya y elige una contraseña nueva. No perderás tus chats ni tus archivos.</p>
+      <button type="button" class="rec-opcion" id="recEquipo" hidden><span id="recEquipoTitulo"></span><small id="recEquipoPista"></small></button>
+      <button type="button" class="rec-opcion" id="recCodigo">Tengo un código<small>De recuperación, o el que te dio el administrador</small></button>
+      <details class="rec-ayuda">
+        <summary>No tengo ningún código</summary>
+        <ul>
+          <li id="recAyudaEquipo">Abre RUFFS en el equipo donde está instalado (no desde otro) y vuelve a pulsar «¿Olvidaste tu contraseña?».</li>
+          <li>Si otra persona administra este RUFFS, pídele un código: lo crea en Ajustes → Usuarios.</li>
+          <li>En un servidor sin pantalla o con Docker, ejecuta en la carpeta de RUFFS:<br><code>python scripts/recuperar_contrasena.py</code></li>
+        </ul>
+      </details>
+      <div class="rec-volver"><button type="button" class="enlace" data-volver="login">Volver a iniciar sesión</button></div>
+    </div>
+
+    <div data-paso="esperando" hidden>
+      <h2 class="rec-titulo">Confirma que eres tú</h2>
+      <div class="rec-espera"><span class="login-spinner" aria-hidden="true"></span></div>
+      <p class="rec-texto" role="status">Responde a la ventana del sistema. Si no la ves, búscala detrás de esta ventana o en la barra de tareas.</p>
+      <div class="rec-volver"><button type="button" class="enlace" data-volver="elegir" data-foco>Cancelar</button></div>
+    </div>
+
+    <form data-paso="codigo" id="recFormCodigo" hidden>
+      <h2 class="rec-titulo">Escribe tu código</h2>
+      <label for="recUsuario">Usuario</label>
+      <input id="recUsuario" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" data-foco>
+      <label for="recCodigoTexto">Código</label>
+      <input id="recCodigoTexto" type="text" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="XXXXX-XXXXX-XXXXX-XXXXX">
+      <button type="submit">Continuar</button>
+      <div class="rec-volver"><button type="button" class="enlace" data-volver="elegir">Atrás</button></div>
+    </form>
+
+    <form data-paso="nueva" id="recFormNueva" hidden>
+      <h2 class="rec-titulo">Elige una contraseña nueva</h2>
+      <p class="rec-texto" id="recCuentaUnica"></p>
+      <div id="recCuentaGrupo">
+        <label for="recCuenta">Cuenta</label>
+        <select id="recCuenta" autocomplete="username"></select>
+      </div>
+      <label for="recNueva">Contraseña nueva (mínimo 8 caracteres)</label>
+      <input id="recNueva" type="password" required autocomplete="new-password" data-foco>
+      <label for="recRepetir">Repite la contraseña</label>
+      <input id="recRepetir" type="password" required autocomplete="new-password">
+      <div id="rec2faGrupo" hidden>
+        <label for="rec2fa">Código de la verificación en dos pasos</label>
+        <input id="rec2fa" type="text" autocomplete="one-time-code" maxlength="8" placeholder="De tu app, o uno de respaldo">
+        <label class="rec-casilla" id="recQuitarGrupo">
+          <input type="checkbox" class="remember-check" id="recQuitar2fa">
+          <span>También perdí la verificación en dos pasos: desactívala. Podrás activarla otra vez en Ajustes.</span>
+        </label>
+      </div>
+      <button type="submit">Guardar contraseña</button>
+      <p class="rec-nota">Se cerrarán las sesiones abiertas en otros dispositivos.</p>
+      <div class="rec-volver"><button type="button" class="enlace" data-volver="elegir">Atrás</button></div>
+    </form>
+  </section>
 
   <div class="toggle" id="toggleArea" style="display:none">
     <span id="toggleText">¿No tienes cuenta? </span>
@@ -373,10 +474,12 @@
   let signupAllowed = false;
 
   const rememberToggle = document.getElementById('rememberToggle');
+  const olvideArea = document.getElementById('olvideArea');
 
   function setMode(m) {
     mode = m;
     errEl.style.display = 'none';
+    olvideArea.hidden = m !== 'login';
     if (m === 'setup') {
       setupNote.textContent = 'Primera vez: crea tu cuenta de administrador';
       setupNote.style.display = 'block';
@@ -426,9 +529,50 @@
     setMode(mode === 'login' ? 'signup' : 'login');
   });
 
+  // RUFFS: ¿Olvidaste tu contraseña?
+  const listo = document.getElementById('recListo');
+  function verAcceso() {
+    form.style.display = '';
+    setMode('login');
+  }
+  function reiniciarFormulario() {
+    // Si quedó pidiendo la 2FA con la contraseña vieja, se empieza de nuevo.
+    form._totpMode = false;
+    document.getElementById('totp-input')?.parentElement.remove();
+    document.getElementById('password').value = '';
+    submitBtn.disabled = false;
+  }
+  let recuperacion = null;
+  document.getElementById('olvideBtn').addEventListener('click', async () => {
+    try {
+      const { iniciarRecuperacion } = await import('/static/js/recuperarAcceso.js');
+      recuperacion = recuperacion || iniciarRecuperacion({
+        alVolver: verAcceso,
+        alTerminar: (usuario) => {
+          verAcceso();
+          usernameInput.value = usuario;
+          listo.textContent = 'Contraseña cambiada. Ya puedes entrar con la nueva.';
+          listo.hidden = false;
+          document.getElementById('password').focus();
+        },
+      });
+    } catch (_) {
+      errEl.textContent = 'No hay conexión con RUFFS';
+      errEl.style.display = 'block';
+      return;
+    }
+    listo.hidden = true;
+    reiniciarFormulario();
+    form.style.display = 'none';
+    toggleArea.style.display = 'none';
+    olvideArea.hidden = true;
+    recuperacion.abrir();
+  });
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     errEl.style.display = 'none';
+    listo.hidden = true;
     submitBtn.disabled = true;
 
     const username = document.getElementById('username').value.trim();

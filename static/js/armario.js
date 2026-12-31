@@ -56,7 +56,7 @@
   const nombreCategoria = p => p.nombre_categoria || (S.categorias[p.categoria] || {}).nombre || p.categoria;
 
   const S = {
-    avatar: null, prendas: [], outfits: [], categorias: {}, probador: false,
+    avatar: null, avatarOculto: false, prendas: [], outfits: [], categorias: {}, probador: false,
     puestas: new Map(),       // categoria -> id de prenda
     filtro: '', elegida: null, vista: '2d',
     pruebas: new Map(),       // clave de outfit -> url del resultado
@@ -123,10 +123,12 @@
   // ─── avatar ───────────────────────────────────────────────────────────────
   function pintarAvatar() {
     const a = S.avatar;
+    const ver = !!a && !S.avatarOculto;       // oculto: ni siquiera se carga la foto, queda la silueta
     el.vacioAvatar.hidden = !!a;
-    el.silueta.toggleAttribute('hidden', !!a);
-    el.avatarImg.hidden = !a;
-    if (a) {
+    el.silueta.toggleAttribute('hidden', ver);
+    el.avatarImg.hidden = !ver;
+    pintarOjo();
+    if (ver) {
       el.avatarImg.onload = () => {
         const { naturalWidth: w, naturalHeight: h } = el.avatarImg;
         if (w && h) el.figura.style.aspectRatio = `${w} / ${h}`;
@@ -134,10 +136,27 @@
       };
       el.avatarImg.src = a.url;
     } else {
+      el.avatarImg.onload = null;
+      el.avatarImg.removeAttribute('src');
       el.figura.style.aspectRatio = '';
     }
     actualizarBotones();
   }
+
+  function pintarOjo() {
+    const b = $('#btn-ocultar-avatar');
+    b.hidden = !S.avatar || S.vista === 'real';
+    b.setAttribute('aria-pressed', S.avatarOculto);
+    b.title = S.avatarOculto ? 'Volver a mostrar tu foto' : 'Mostrar una silueta en vez de tu foto (la vista realista sigue igual)';
+    $('#ojo-texto').textContent = S.avatarOculto ? 'Mostrar mi foto' : 'Ocultar mi foto';
+  }
+  $('#btn-ocultar-avatar').addEventListener('click', async () => {
+    const antes = S.avatarOculto;
+    S.avatarOculto = !antes;
+    pintarAvatar();
+    try { await api('/avatar/oculto', json({ oculto: S.avatarOculto })); }
+    catch (e) { S.avatarOculto = antes; pintarAvatar(); aviso('No pude guardar el cambio: ' + e.message, 'error'); }
+  });
 
   // ─── closet ───────────────────────────────────────────────────────────────
   function pintarFiltros() {
@@ -231,11 +250,25 @@
     const visibles = deseos.filter(p => !S.filtro || grupoDe(p) === S.filtro);
     $('#rejilla-deseos').replaceChildren(...visibles.map(tarjeta));
     $('#contador-deseos').textContent = deseos.length;
+    pintarAtajos();
     pintarTotalDeseos();
     $('#deseos-nota').textContent = deseos.length
       ? 'Ropa que aún no tienes: pruébatela antes de comprarla. Mantén apretada una prenda para pasarla a tu armario o eliminarla.'
       : 'Agrega ropa que aún no tienes para ver cómo te queda antes de comprarla.';
   }
+
+  function pintarAtajos() {
+    const nd = S.prendas.filter(p => p.deseo).length, no = S.outfits.length;
+    $('#atajo-deseos').textContent = nd;
+    $('#atajo-outfits').textContent = no;
+    $('#atajos [data-ir="bloque-deseos"]').hidden = !nd;
+    $('#atajos [data-ir="bloque-outfits"]').hidden = !no;
+    $('#atajos').hidden = !nd && !no;
+  }
+  $('#atajos').addEventListener('click', e => {
+    const b = e.target.closest('[data-ir]');
+    if (b) document.getElementById(b.dataset.ir).scrollIntoView({ behavior: REDUCIR ? 'auto' : 'smooth', block: 'start' });
+  });
 
   function marcarTarjetas() {
     const puestas = new Set(S.puestas.values());
@@ -846,6 +879,7 @@
       el.figura.classList.remove('en-real');
       setTimeout(() => { if (S.vista === '2d') el.fotoReal.hidden = true; }, 650);
     }
+    pintarOjo();
     el.figura.closest('.tablero').classList.toggle('en-real', v === 'real');   // la foto usa todo el ancho
     pintarPoses();
     pintarCosto();
@@ -936,6 +970,7 @@
   // ─── outfits ──────────────────────────────────────────────────────────────
   function pintarOutfits() {
     el.bloqueOutfits.hidden = !S.outfits.length;
+    pintarAtajos();
     el.outfits.replaceChildren(...S.outfits.map((o, i) => {
       const c = crear('div', 'outfit');
       c.dataset.id = o.id;
@@ -1466,6 +1501,42 @@
     return caja;
   }
 
+  // La paleta que aconseja el estilista: la imagen se dibuja aquí con los #hex que él da (no usa IA de imágenes)
+  const escXML = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const PESO_ROL = { base: 3, secundario: 2, acento: 1 };
+  function imagenPaleta(p) {
+    const cols = p.colores.filter(c => /^#[0-9a-f]{6}$/i.test(c.hex));
+    const W = 320, M = 12, alto = 76, y0 = p.titulo ? 38 : M, filas = Math.ceil(cols.length / 2);
+    const H = y0 + alto + 14 + filas * 32 + 4;
+    const total = cols.reduce((s, c) => s + (PESO_ROL[c.rol] || 2), 0);
+    let x = M;
+    const franjas = cols.map(c => {
+      const w = (W - 2 * M) * (PESO_ROL[c.rol] || 2) / total;
+      const r = `<rect x="${x.toFixed(2)}" y="${y0}" width="${(w + .4).toFixed(2)}" height="${alto}" fill="${c.hex}"/>`;
+      x += w;
+      return r;
+    }).join('');
+    const leyenda = cols.map((c, i) => {
+      const lx = M + (i % 2) * 150, ly = y0 + alto + 14 + Math.floor(i / 2) * 32;
+      return `<circle cx="${lx + 9}" cy="${ly + 11}" r="8.5" fill="${c.hex}" stroke="#00000033"/>`
+        + `<text x="${lx + 25}" y="${ly + 10}" font-size="12" font-weight="600" fill="#231d2b">${escXML(c.nombre.length > 19 ? c.nombre.slice(0, 18) + '…' : c.nombre)}</text>`
+        + `<text x="${lx + 25}" y="${ly + 23}" font-size="10" fill="#6b6173">${escXML([c.rol, c.hex].filter(Boolean).join(' · '))}</text>`;
+    }).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W * 2}" height="${H * 2}" viewBox="0 0 ${W} ${H}" font-family="Segoe UI, Roboto, system-ui, sans-serif">`
+      + `<rect width="${W}" height="${H}" fill="#fbfaf8"/>`
+      + (p.titulo ? `<text x="${M}" y="25" font-size="14" font-weight="700" fill="#231d2b">${escXML(p.titulo.length > 40 ? p.titulo.slice(0, 39) + '…' : p.titulo)}</text>` : '')
+      + `<clipPath id="c"><rect x="${M}" y="${y0}" width="${W - 2 * M}" height="${alto}" rx="10"/></clipPath><g clip-path="url(#c)">${franjas}</g>`
+      + `<rect x="${M}" y="${y0}" width="${W - 2 * M}" height="${alto}" rx="10" fill="none" stroke="#0000001f"/>${leyenda}</svg>`;
+    const im = crear('img');
+    im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    im.alt = `Paleta${p.titulo ? ' «' + p.titulo + '»' : ''}: ` + cols.map(c => c.nombre).join(', ');
+    im.width = W; im.height = H;
+    return im;
+  }
+  // la paleta ya mostrada vuelve al estilista en su mismo formato, para poder pedirle cambios
+  const lineaPaleta = p => `PALETA: ${p.titulo || 'Paleta'} | ` + p.colores.map(c => `${c.nombre} ${c.hex}${c.rol ? ` (${c.rol})` : ''}`).join(', ');
+  const textoParaEstilista = m => [m.texto.slice(0, 3000), ...(m.paletas || []).map(lineaPaleta)].filter(Boolean).join('\n').slice(0, 4000);
+
   function pintarEquipo() {
     elC.equipo.replaceChildren(...C.lista.map((e, i) => {
       const m = crear('button', 'miembro' + (e.id === C.actual ? ' activo' : ''));
@@ -1483,17 +1554,30 @@
     elC.sub.textContent = `${e.nombre} · ${e.titulo}`;
     elC.cajon.style.setProperty('--c', e.color);
     const filas = [burbujaEstilista(e, e.saludo).fila];
+    const ultimo = (C.chats[e.id] || []).slice(-1)[0];
     for (const m of C.chats[e.id] || []) {
       if (m.rol === 'usuario') filas.push(Object.assign(crear('div', 'burbuja usuario'), { innerHTML: formatear(m.texto) }));
       else {
         const { fila, b } = burbujaEstilista(e, m.texto, m.error ? 'error' : '');
+        if (m.paletas && m.paletas.length) {
+          const caja = crear('div', 'paletas');
+          caja.append(...m.paletas.map(imagenPaleta));
+          if (m === ultimo) caja.querySelectorAll('img').forEach(im => im.addEventListener('load', () => { elC.conv.scrollTop = elC.conv.scrollHeight; }, { once: true }));
+          b.appendChild(caja);
+        }
         if (m.outfit && m.outfit.length) b.appendChild(propuesta(m.outfit, m.por_dentro ?? null, m.abrochado ?? null));
         filas.push(fila);
       }
     }
     elC.conv.replaceChildren(...filas);
     elC.conv.scrollTop = elC.conv.scrollHeight;
-    elC.sugs.replaceChildren(...(C.chats[e.id] || []).length > 2 ? [] : e.sugerencias.map((t, i) => {
+    const chat = C.chats[e.id] || [];
+    const sugs = [
+      ...(ultimo && ultimo.rol === 'estilista' && !ultimo.error && !(ultimo.paletas || []).length ? ['Muéstrame la paleta de colores'] : []),
+      ...(chat.length > 2 ? [] : e.sugerencias),
+      ...(chat.length ? [] : ['¿Qué tipos de prendas y colores van con tu estilo?']),
+    ];
+    elC.sugs.replaceChildren(...sugs.map((t, i) => {
       const c = crear('button', 'chip', t); c.type = 'button'; c.style.animationDelay = (i * 60) + 'ms';
       c.addEventListener('click', () => enviarChat(t));
       return c;
@@ -1524,8 +1608,8 @@
     pensando.b.classList.add('escribiendo'); pensando.b.innerHTML = '<span></span><span></span><span></span>';
     elC.conv.appendChild(pensando.fila); elC.conv.scrollTop = elC.conv.scrollHeight;
     try {
-      const r = await api('/chat', json({ estilista: e.id, mensajes: hist.filter(m => !m.error).map(m => ({ rol: m.rol, texto: m.texto })).slice(-30), puestas: puestas() }));
-      hist.push({ rol: 'estilista', texto: r.texto || '', outfit: r.outfit || [], por_dentro: r.por_dentro ?? null, abrochado: r.abrochado ?? null });
+      const r = await api('/chat', json({ estilista: e.id, mensajes: hist.filter(m => !m.error).map(m => ({ rol: m.rol, texto: textoParaEstilista(m) })).slice(-30), puestas: puestas() }));
+      hist.push({ rol: 'estilista', texto: r.texto || '', outfit: r.outfit || [], paletas: r.paletas || [], por_dentro: r.por_dentro ?? null, abrochado: r.abrochado ?? null });
     } catch (err) {
       hist.push({ rol: 'estilista', texto: 'No pude responder: ' + err.message, error: true });
     } finally {
@@ -1609,7 +1693,7 @@
   async function iniciar() {
     try {
       const d = await api('/estado');
-      Object.assign(S, { avatar: d.avatar, prendas: d.prendas, outfits: d.outfits, categorias: d.categorias, probador: d.probador_disponible, hf: d.hf || S.hf, tiposAbajo: d.tipos_abajo || {}, tipos: d.tipos || { inferior: d.tipos_abajo || {} }, prefs: d.preferencias || { siempre: [], nota: '' } });
+      Object.assign(S, { avatar: d.avatar, avatarOculto: !!d.avatar_oculto, prendas: d.prendas, outfits: d.outfits, categorias: d.categorias, probador: d.probador_disponible, hf: d.hf || S.hf, tiposAbajo: d.tipos_abajo || {}, tipos: d.tipos || { inferior: d.tipos_abajo || {} }, prefs: d.preferencias || { siempre: [], nota: '' } });
       if (d.excluye) EXCLUYE = d.excluye;
     } catch (e) { aviso('No pude abrir el armario: ' + e.message, 'error'); return; }
     const grupoRopa = crear('optgroup'); grupoRopa.label = 'Ropa';

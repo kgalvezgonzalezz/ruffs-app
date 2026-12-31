@@ -3,6 +3,7 @@ Authentication module — multi-user password hashing, session tokens, config pe
 Config stored in data/auth.json. Uses bcrypt directly.
 """
 
+import hashlib
 import json
 import os
 import secrets
@@ -65,6 +66,12 @@ def _verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
 
 
+def _hash_backup_code(code: str, salt: str) -> str:
+    """Los códigos de respaldo de la 2FA son cortos: se guardan con scrypt, nunca legibles."""
+    return hashlib.scrypt(code.strip().lower().encode("utf-8"), salt=bytes.fromhex(salt),
+                          n=2 ** 14, r=8, p=1, dklen=32).hex()
+
+
 class AuthManager:
     """Manages multi-user password + session-token auth system."""
 
@@ -79,10 +86,14 @@ class AuthManager:
         # Guards the first-run setup check-and-write so concurrent requests
         # cannot both observe is_configured==False and both create admin accounts.
         self._setup_lock = threading.Lock()
+        # Un código de respaldo de la 2FA no puede gastarse dos veces a la vez.
+        self._backup_lock = threading.Lock()
+        self._new_backup_codes: Dict[str, List[str]] = {}
         self._load()
         self._load_sessions()
         self._migrate_single_user()
         self._migrate_legacy_admin_role()
+        self._migrate_plain_backup_codes()
 
     def _load(self):
         try:
@@ -158,6 +169,24 @@ class AuthManager:
                 logger.info(f"Migrated legacy admin role for '{username}'")
         if changed:
             self._save()
+
+    def _migrate_plain_backup_codes(self):
+        """RUFFS: versiones anteriores guardaban legibles los códigos de respaldo de la 2FA."""
+        changed = False
+        for username, user in self.users.items():
+            codes = user.get("totp_backup_codes")
+            if codes and not user.get("totp_backup_salt"):
+                self._store_backup_codes(user, codes)
+                changed = True
+                logger.info(f"2FA backup codes hashed for '{username}'")
+        if changed:
+            self._save()
+
+    @staticmethod
+    def _store_backup_codes(user: Dict[str, Any], codes: List[str]) -> None:
+        salt = secrets.token_hex(16)
+        user["totp_backup_codes"] = [_hash_backup_code(c, salt) for c in codes]
+        user["totp_backup_salt"] = salt
 
     def _save(self):
         _atomic_write_json(self.auth_path, self._config, indent=2)
@@ -375,8 +404,10 @@ class AuthManager:
         self._config["users"][username].pop("totp_secret_pending", None)
         # Generate backup codes
         backup = [secrets.token_hex(4) for _ in range(8)]
-        self._config["users"][username]["totp_backup_codes"] = backup
+        self._store_backup_codes(self._config["users"][username], backup)
         self._save()
+        # Solo en memoria y para enseñarlos una vez (los recoge /2fa/confirm).
+        self._new_backup_codes[username] = backup
         logger.info(f"2FA enabled for '{username}'")
         return True
 
@@ -392,14 +423,19 @@ class AuthManager:
             # auth.json). Fail closed — returning True here bypassed the second
             # factor entirely.
             return False
-        # Check backup codes first
-        backup = user.get("totp_backup_codes", [])
-        if code in backup:
-            backup.remove(code)
-            self._config["users"][username]["totp_backup_codes"] = backup
-            self._save()
-            logger.info(f"Backup code used for '{username}' ({len(backup)} remaining)")
-            return True
+        code = (code or "").strip().lower()
+        # Check backup codes first (8 hex characters; the app gives 6 digits)
+        salt = user.get("totp_backup_salt")
+        if salt and len(code) == 8:
+            hashed = _hash_backup_code(code, salt)
+            with self._backup_lock:
+                backup = user.get("totp_backup_codes", [])
+                match = next((h for h in backup if secrets.compare_digest(h, hashed)), None)
+                if match:
+                    backup.remove(match)
+                    self._save()
+                    logger.info(f"Backup code used for '{username}' ({len(backup)} remaining)")
+                    return True
         totp = pyotp.TOTP(secret)
         return totp.verify(code, valid_window=1)
 
@@ -408,13 +444,20 @@ class AuthManager:
         username = username.strip().lower()
         if not self.verify_password(username, password):
             return False
-        self._config["users"][username].pop("totp_secret", None)
-        self._config["users"][username].pop("totp_secret_pending", None)
-        self._config["users"][username].pop("totp_backup_codes", None)
-        self._config["users"][username]["totp_enabled"] = False
+        self._clear_totp(username)
         self._save()
         logger.info(f"2FA disabled for '{username}'")
         return True
+
+    def _clear_totp(self, username: str) -> None:
+        user = self._config["users"][username]
+        for key in ("totp_secret", "totp_secret_pending", "totp_backup_codes", "totp_backup_salt"):
+            user.pop(key, None)
+        user["totp_enabled"] = False
+
+    def pop_new_backup_codes(self, username: str) -> List[str]:
+        """Los códigos de respaldo recién creados, una sola vez."""
+        return self._new_backup_codes.pop(username.strip().lower(), [])
 
     # ------------------------------------------------------------------
     # Login / logout / session tokens

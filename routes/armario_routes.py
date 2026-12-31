@@ -142,8 +142,12 @@ def _revisar_space(space: str, token: str, cuenta: str) -> Dict[str, Any]:
             "etapa": etapa, "avisos": avisos}
 
 
+class AvatarOculto(BaseModel):
+    oculto: bool
+
+
 class PrefEstilistas(BaseModel):
-    siempre: Optional[List[str]] = Field(None, max_length=16)
+    siempre: Optional[List[str]] = Field(None, max_length=len(store.CATEGORIAS))
     nota: Optional[str] = Field(None, max_length=600)
 
 
@@ -193,11 +197,16 @@ async def conversar(owner: Optional[str], req: Chat) -> Dict[str, Any]:
             break
         logger.warning("Estilista %s: respuesta vacía de %s (intento %d, max_tokens=%d)", req.estilista, model,
                        intento + 1, tope)
+    limpio, paletas = estilistas.separar_paletas(limpio)
+    if not estilistas.pide_paleta([m.model_dump() for m in req.mensajes]):
+        paletas = []                      # la imagen de la paleta, solo cuando la piden
     texto, outfit = estilistas.separar_outfit(limpio, prendas, pref["siempre"], req.puestas)
-    if not texto and not outfit:
+    if not texto and not outfit and not paletas:
         raise HTTPException(502, "El modelo respondió vacío. Prueba de nuevo.")
+    if paletas and not texto:
+        texto = "Esta es la paleta que te aconsejo:"
     return {"texto": texto, "outfit": outfit, "por_dentro": estilistas.por_dentro_de(limpio),
-            "abrochado": estilistas.abrochado_de(limpio), "modelo": model}
+            "abrochado": estilistas.abrochado_de(limpio), "paletas": paletas, "modelo": model}
 
 
 async def _leer(archivo: UploadFile) -> bytes:
@@ -283,6 +292,11 @@ def setup_armario_routes() -> APIRouter:
         require_admin(request)
         await run_in_threadpool(store.borrar_hf)
         return await run_in_threadpool(store.estado_hf)
+
+    @router.post("/avatar/oculto")
+    async def ocultar_avatar(req: AvatarOculto) -> Dict[str, bool]:
+        """Mostrar una silueta en vez de la foto del avatar (vale para todos los equipos)."""
+        return {"oculto": await run_in_threadpool(store.poner_avatar_oculto, req.oculto)}
 
     @router.post("/avatar")
     async def subir_avatar(archivo: UploadFile = File(...)):

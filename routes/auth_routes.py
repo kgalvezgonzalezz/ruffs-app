@@ -247,7 +247,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(401, "Not authenticated")
         if not auth_manager.totp_confirm_enable(user, body.code):
             raise HTTPException(400, "Invalid code — try again")
-        backup = auth_manager.users.get(user, {}).get("totp_backup_codes", [])
+        backup = auth_manager.pop_new_backup_codes(user)
         return {"ok": True, "backup_codes": backup}
 
     class TotpDisableRequest(BaseModel):

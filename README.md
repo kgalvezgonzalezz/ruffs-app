@@ -92,6 +92,27 @@ Todas las versiones: [Releases](../../releases).
   escritorio), **Ghidra**, **REA**, **Agent Desktop**, **HyperFrames** y más. En **Prompt → Persona**
   está **Computer Ruffs**, la persona preparada para Computer Use.
 
+## Si olvidas tu contraseña
+
+En la pantalla de acceso pulsa **¿Olvidaste tu contraseña?**. No hace falta
+correo y no pierdes tus chats ni tus archivos.
+
+- **En el equipo donde está RUFFS:** confirmas quién eres con la ventana de tu
+  sistema: Windows Hello (o tu contraseña de Windows), la contraseña de tu Mac
+  (cuenta de administrador) o la de Linux (polkit).
+- **Desde cualquier dispositivo:** con un código de recuperación. Créalos antes
+  en **Ajustes → Cuenta** y guárdalos fuera de RUFFS.
+- **Si otra persona administra tu RUFFS:** puede darte un código de 15 minutos
+  desde **Ajustes → Usuarios**; no verá tu contraseña nueva.
+- **Servidor sin pantalla, SSH o Docker:** ejecuta esto en la carpeta de RUFFS y
+  usa el código que muestra:
+  - Linux y macOS: `venv/bin/python scripts/recuperar_contrasena.py`
+  - Windows: `.venv\Scripts\python.exe scripts\recuperar_contrasena.py`
+  - Docker: `docker compose exec odysseus python scripts/recuperar_contrasena.py`
+
+La verificación en dos pasos se sigue pidiendo; solo se puede quitar si te
+identificas en el propio equipo.
+
 ## RUFFS para Android
 
 Usa tu RUFFS desde el teléfono con la app de Android: añade a la interfaz de

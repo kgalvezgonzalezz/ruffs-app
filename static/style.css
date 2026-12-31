@@ -2612,6 +2612,10 @@ body.bg-pattern-sparkles {
     .mode-toggle.mode-chat::before {
       transform: translateX(100%);
     }
+    /* RUFFS: la pastilla sigue siempre al botón activo. Varios sitios cambian de modo sin
+       poner la clase «mode-chat» y quedaba sobre «Agente» estando en Chat. */
+    .mode-toggle:has(#mode-chat-btn.active)::before { transform: translateX(100%); }
+    .mode-toggle:has(#mode-agent-btn.active)::before { transform: none; }
     #mode-agent-btn {
       border-radius: 10px 0 0 10px;
     }

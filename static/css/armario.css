@@ -36,7 +36,8 @@
 }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+html { height: 100%; }
+body { min-height: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--texto);
   background-image:
@@ -110,6 +111,17 @@ img { -webkit-user-drag: none; user-select: none; }
   background: radial-gradient(50% 60% at 50% 30%, color-mix(in srgb, var(--acento-2) 22%, transparent), transparent 70%);
   animation: respira-foco 7s ease-in-out infinite;
 }
+.ojo-avatar {
+  position: absolute; top: 12px; left: 12px; z-index: 5; display: flex; align-items: center; gap: 6px; padding: 6px 11px 6px 9px;
+  border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); font: 600 12px var(--texto); cursor: pointer;
+  background: color-mix(in srgb, var(--panel) 82%, transparent); backdrop-filter: blur(10px); transition: color .2s, border-color .2s;
+}
+.ojo-avatar[hidden] { display: none; }
+.ojo-avatar:hover, .ojo-avatar[aria-pressed="true"] { color: var(--fg); border-color: color-mix(in srgb, var(--acento) 45%, var(--line-2)); }
+.ojo-avatar:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+.ojo-avatar svg { width: 17px; height: 17px; }
+.ojo-raya { opacity: 0; }
+.ojo-avatar[aria-pressed="true"] .ojo-raya { opacity: 1; }
 .lienzo { position: relative; flex: 1; display: grid; place-items: end center; padding: 28px 20px 8px; min-height: 0; }
 .figura {
   position: relative; height: min(68vh, 640px); aspect-ratio: 120 / 310; max-width: 100%;
@@ -126,7 +138,7 @@ img { -webkit-user-drag: none; user-select: none; }
 }
 .foto-real.visible { clip-path: circle(120% at 50% 40%); }
 .figura.en-real { animation: none; }
-.figura.en-real .capas, .figura.en-real .avatar-img { opacity: .0; transition: opacity .5s; }
+.figura.en-real .capas, .figura.en-real .avatar-img, .figura.en-real .silueta { opacity: .0; transition: opacity .5s; }
 .sombra-piso {
   width: 46%; height: 20px; margin-top: -12px; border-radius: 50%; position: relative; z-index: 0;
   background: radial-gradient(closest-side, rgba(0,0,0,.42), transparent); filter: blur(2px);
@@ -220,7 +232,7 @@ img { -webkit-user-drag: none; user-select: none; }
 .chip.activo { background: var(--fg); color: var(--bg); border-color: var(--fg); }
 
 .barra-colgador {
-  height: 8px; margin: 18px 4px 0; border-radius: 99px;
+  flex: none; height: 8px; margin: 14px 4px 0; border-radius: 99px;
   background: linear-gradient(180deg, #d9d3df, #8f879a); box-shadow: 0 3px 6px rgba(0,0,0,.3);
 }
 .rejilla {
@@ -325,7 +337,7 @@ img { -webkit-user-drag: none; user-select: none; }
 .outfits { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .outfits h2 { margin: 0 0 10px; font: 600 15px var(--display); }
 /* en lista, uno debajo del otro: un nombre largo no ensancha la página (en Android la achicaba) */
-.outfits-lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-bottom: 4px; }
+.outfits-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 8px; padding-bottom: 4px; }
 .outfit {
   min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 8px; border-radius: var(--r-md);
   border: 1px solid var(--line-2); background: var(--panel); cursor: pointer; transition: transform .25s var(--resorte), border-color .2s;
@@ -447,6 +459,8 @@ img { -webkit-user-drag: none; user-select: none; }
 .pref-nota-label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
 .pref-estilo textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 44px; font: inherit; font-size: 13px; padding: 7px 10px;
   border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel-2); color: var(--fg); }
+.paletas { display: grid; gap: 8px; margin-top: 8px; }
+.paletas img { display: block; width: 100%; max-width: 300px; height: auto; border-radius: 12px; border: 1px solid var(--line-2); animation: pop .4s var(--resorte) backwards; }
 .pref-estado { margin: 4px 0 0; min-height: 1em; font-size: 11.5px; color: var(--acento-3); }
 .conversacion { flex: 1; overflow-y: auto; padding: 8px 18px 10px; display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--line); }
 .burbuja { max-width: 88%; padding: 10px 14px; border-radius: 16px; font-size: 14px; line-height: 1.5; animation: burbuja .45s var(--resorte); overflow-wrap: anywhere; }
@@ -519,10 +533,10 @@ img { -webkit-user-drag: none; user-select: none; }
 .tablero.en-real .casilleros { display: none; }
 .tablero.en-real .lienzo { padding-left: 12px; padding-right: 12px; }
 /* en computador el escenario tiene el alto de la ventana: que el avatar (y la foto realista) quepan sobre los botones */
-@media (min-width: 861px) { .figura { height: clamp(300px, calc(100dvh - 410px), 640px); } }
+@media (min-width: 861px) { .figura { height: clamp(220px, calc(100dvh - 410px), 640px); } }
 .casilleros {
   position: relative; z-index: 2; align-self: stretch; display: grid; gap: 7px; padding: 16px 12px 16px 2px;
-  grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: center;
+  grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: safe center;
   min-height: 0; max-height: 100%; overflow-y: auto; scrollbar-width: thin;
 }
 .casillero {
@@ -657,19 +671,40 @@ html, body { max-width: 100%; overflow-x: clip; }
 /* una columna (tablet, teléfono): la página se desplaza entera; el closet no queda en una franja con su propio scroll */
 @media (max-width: 860px) {
   .escena { grid-template-columns: 1fr; grid-auto-rows: auto; flex: none; }
-  .closet { min-height: auto; }
-  .rejilla { flex: none; max-height: none; overflow: visible; min-height: 0; }
+}
+/* El closet nunca se encoge por lo que haya debajo (deseos, outfits): la página se desplaza y cada bloque
+   ocupa lo suyo. */
+.closet { min-height: auto; }
+.closet > * { flex: none; }
+.rejilla { min-height: 0; max-height: none; overflow: visible; }
+.deseos, .outfits { scroll-margin-top: 84px; }
+.atajos { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 2px 0; }
+.atajos[hidden] { display: none; }
+.atajos button { border: 0; background: none; padding: 4px 0; cursor: pointer; color: var(--muted); font: 600 13px var(--texto); }
+.atajos button b { color: var(--acento); font-weight: 700; }
+.atajos button:hover { color: var(--fg); }
+.atajos button:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; border-radius: 6px; }
+/* dos columnas (computador): el avatar se queda a la vista y el closet llena casi toda la pantalla, con su
+   propio desplazamiento; los deseos y los outfits siguen justo debajo */
+@media (min-width: 861px) and (min-height: 561px) {
+  .escena { flex: none; align-items: start; }
+  .escenario { position: sticky; top: 90px; min-height: 0; height: calc(100dvh - 112px); }
+  .rejilla { max-height: max(300px, calc(100dvh - 330px)); overflow-y: auto; overflow-x: hidden; }
 }
 /* teléfono (también la app de RUFFS para Android): que el encabezado quepa entero */
 @media (max-width: 560px) {
-  .tablero { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+  .tablero { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
   .tablero.en-real { grid-template-columns: minmax(0, 1fr); }
   .tablero .lienzo { padding: 18px 4px 6px 10px; }
-  .figura { height: min(58vh, 470px); }
-  .casilleros { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 12px 10px 12px 2px; }
+  .figura { height: min(52vh, 470px); }
+  .casilleros { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; padding: 12px 10px 12px 2px; }
   .casillero { border-radius: 10px; padding: 4px 3px 14px; }
   .casillero-icono { font-size: 18px; }
-  .casillero-nombre { font-size: 8px; }
+  .casillero-nombre { font-size: 7.5px; letter-spacing: 0; }
+  .casillero img { top: 6%; height: 60%; }
+  /* solo el ojo: con el texto tapaba la cara del avatar */
+  .ojo-avatar { top: 8px; left: 8px; padding: 8px; }
+  .ojo-avatar span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .barra { padding: 10px 12px; gap: 8px; }
   .marca > span:not(.marca-icono) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: inset(50%); }
   .barra-acciones { gap: 6px; min-width: 0; }
@@ -682,4 +717,54 @@ html, body { max-width: 100%; overflow-x: clip; }
 }
 @media (max-width: 380px) {
   .barra-acciones .boton { padding: 7px 10px; font-size: 13px; gap: 4px; }
+}
+/* notebook con poca altura: que los casilleros quepan sin desplazarse */
+@media (min-width: 861px) and (min-height: 561px) and (max-height: 760px) {
+  .figura { height: calc(100dvh - 340px); }
+  .casilleros { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding-top: 10px; padding-bottom: 10px; }
+}
+/* ── Teléfono acostado (poca altura): el avatar fijo a la izquierda y el closet a la derecha ── */
+@media (max-height: 560px) and (min-width: 600px) {
+  .barra { position: static; padding: 6px 14px; }
+  .marca-icono { width: 28px; height: 28px; border-radius: 9px; }
+  .barra-acciones .boton { padding: 6px 13px; font-size: 13px; }
+  .escena { flex: none; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: start; gap: 10px; padding: 8px 10px 14px; }
+  .escenario { position: sticky; top: 8px; min-height: 0; height: calc(100dvh - 62px); border-radius: var(--r-md); }
+  .tablero, .tablero.en-real { min-height: 0; }
+  .tablero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); }
+  .tablero .lienzo { padding: 10px 0 4px 6px; }
+  .figura { height: calc(100dvh - 142px); }
+  .casilleros { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; padding: 8px 8px 8px 2px; }
+  .casillero { border-radius: 9px; padding: 2px 2px 12px; }
+  .casillero-icono { font-size: 15px; }
+  .casillero-nombre { font-size: 7px; letter-spacing: 0; bottom: 3px; }
+  .casillero img { top: 5%; height: 60%; }
+  .ojo-avatar { top: 6px; left: 6px; padding: 6px; }
+  .ojo-avatar span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .vacio-avatar { inset: auto 0 60px; padding: 10px; }
+  .progreso { bottom: 58px; padding: 8px 12px; }
+  /* los botones en una sola fila que se desliza */
+  .controles { flex-wrap: nowrap; justify-content: safe center; overflow-x: auto; padding: 7px 10px; gap: 6px; scrollbar-width: none; }
+  .controles > * { flex: none; order: 2; }
+  .controles > .interruptor { order: 0; }
+  .controles > #btn-realista { order: 1; }
+  .controles .boton { padding: 7px 12px; font-size: 13px; }
+  .enlace-cuota { flex-basis: auto; white-space: nowrap; }
+  .costo-vista { white-space: nowrap; margin: 0; }
+  .closet { padding: 12px 12px 16px; border-radius: var(--r-md); }
+  .closet h1 { font-size: 18px; }
+  .deseos, .outfits { scroll-margin-top: 8px; }
+  /* estilistas: lo de arriba en compacto para que se lea la conversación */
+  .cajon { width: min(600px, 100vw); }
+  .cajon-cabeza { padding: 8px 14px 4px; }
+  .cajon-cabeza > div:first-child { display: flex; align-items: baseline; gap: 10px; }
+  .cajon-cabeza h2 { font-size: 16px; }
+  .equipo { padding: 4px 14px 6px; gap: 6px; scrollbar-width: none; }
+  .miembro { width: auto; display: flex; align-items: center; gap: 6px; padding: 4px 11px 4px 5px; border-radius: 99px; }
+  .miembro.activo { transform: none; }
+  .miembro-cara { width: 24px; height: 24px; margin: 0; font-size: 11px; }
+  .miembro.activo .miembro-cara { box-shadow: none; }
+  .miembro-titulo { display: none; }
+  .pref-cuerpo { max-height: 38dvh; overflow-y: auto; }
+  .redactar { padding: 6px 14px 8px; }
 }

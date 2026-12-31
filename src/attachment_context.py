@@ -110,7 +110,8 @@ def manifest_message(sess, upload_handler, owner: Optional[str]) -> Optional[Dic
         + "\n".join(lines)
         + "\nHow to use them: images → you already got them in the message (or use look_at_image / "
         "edit_image with the id); Excel / Word → edit_spreadsheet / edit_word_document with the id, "
-        "or read them with python using the path; audio / video → transcribe_audio with the id; "
+        "or read them with python using the path; audio / video → transcribe_audio with the id "
+        "(for a song: karaoke video, instrumental or isolated vocals → the karaoke tools with the path); "
         "PDFs, text and anything else → python or read_file "
         "with the path. To put an attached image into a document, spreadsheet or poster, use its path."
     )

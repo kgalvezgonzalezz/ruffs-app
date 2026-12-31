@@ -45,6 +45,23 @@ _PANEL = (
     r"settings|cookbook|sessions?|chats?|skills|memories|memory|brain)"
 )
 
+# RUFFS: «¿cómo hago un karaoke?» o «¿qué es…?» se contestan; no hacen falta herramientas.
+_NO_PREGUNTA = r"^(?!\s*[¿?]?\s*(?:c[oó]mo|qu[eé]|por\s+qu[eé]|cu[aá]l(?:es)?|what|why|how)\b)"
+_HACER = (r"(?:crea(?:r|me|lo)?|haz(?:me|le|lo)?|hacer(?:me|le|lo)?|hagas|gen[eé]ra(?:r|me)?|quiero|necesito|convi[eé]rte(?:lo|la)?|"
+          r"convertir(?:lo|la)?|prepara(?:r|me)?|arma(?:r|me)?|make|create|generate|turn|build)")
+
+# RUFFS: «bájame este video https://youtu.be/…» o «hazme el karaoke de https://…» no piden un resumen del video.
+_ENLACE_YT = r"https?://(?:[\w-]+\.)?(?:youtube\.com|youtu\.be)/"
+_DESCARGA_ENLACE = (rf"{_NO_PREGUNTA}(?=[\s\S]*\b(?:desc[aá]rg\w+|b[aá]ja(?:r|me|lo|la|melo|mela|rlo|rme)|download|convi[eé]rt\w+|"
+                    rf"convertir\w*|mp3|mp4)\b)[\s\S]*{_ENLACE_YT}")
+
+
+def youtube_para_usar(text: str) -> bool:
+    """¿El enlace de YouTube es para descargarlo o hacer un karaoke (y no para resumirlo)?"""
+    t = text or ""
+    return bool(re.search(_ENLACE_YT, t, re.I)) and classify_tool_intent(t).category in ("karaoke", "download")
+
+
 _ROUTING_PATTERNS: tuple[tuple[str, str, Pattern[str]], ...] = tuple(
     (category, reason, re.compile(pattern, re.I))
     for category, reason, pattern in (
@@ -76,6 +93,17 @@ _ROUTING_PATTERNS: tuple[tuple[str, str, Pattern[str]], ...] = tuple(
         ("email", "email contact request", r"\bemail\s+\w+\b"),
         ("email", "check inbox request", r"\bcheck\s+(?:my\s+)?(?:email|inbox|mail)\b"),
         ("email", "unread email request", r"\bunread\s+(?:email|mail)s?\b"),
+
+        # RUFFS: karaoke y separar la voz (mcp_servers/karaoke), y pedir expresamente un MCP o
+        # sus herramientas. Sin ellas el modelo solo puede adivinar nombres de herramientas.
+        ("karaoke", "karaoke request", rf"{_NO_PREGUNTA}.*?\b{_HACER}\b.{{0,160}}\bkaraokes?\b"),
+        ("karaoke", "karaoke from link request", rf"{_NO_PREGUNTA}(?=[\s\S]*\bkaraokes?\b)[\s\S]*https?://"),
+        ("download", "download from link request", _DESCARGA_ENLACE),
+        ("karaoke", "karaoke status request", r"\b(?:c[oó]mo\s+va|ya\s+est[aá]|estado\s+del?|cancela(?:r)?|borra(?:r)?|corr[ei][gj]\w*|cambia(?:r|le)?)\b.{0,60}\bkaraoke\b"),
+        ("karaoke", "karaoke pitch request", rf"{_NO_PREGUNTA}.*?\b(?:s[uú]b\w*|b[aá]j\w*|cambi\w+|pon\w*|d[eé]ja\w*|transp\w+|raise|lower)\b.{{0,60}}\b(?:medios?\s+tonos?|semiton\w+|tono\s+y\s+medio|(?:dos|tres|cuatro|cinco|seis|[2-6])\s+tonos)\b"),
+        ("karaoke", "vocal removal request", rf"{_NO_PREGUNTA}.*?\b(?:qu[ií]ta(?:r|le)?|separa(?:r|le)?|a[ií]sla(?:r)?|extrae(?:r)?|elimina(?:r)?|suprim\w+|remove|isolate|extract|separate)\s+(?:solo\s+|just\s+)?(?:la\s+|las\s+|the\s+)?(?:voz|voces|vocals?|voice)\b"),
+        ("mcp", "explicit mcp request", rf"{_NO_PREGUNTA}.*?\b(?:usa(?:r|ndo)?|utiliza(?:r|ndo)?|use|using)\b.{{0,60}}\bmcp\b"),
+        ("mcp", "explicit tools request", rf"{_PLEASE}(?:por\s+favor[\s,]+)?(?:usa|utiliza|use)\s+(?:tus\s+|las\s+|la\s+|your\s+|the\s+)?(?:herramientas?|tools?)\b"),
 
         # UI/control-plane actions that should open panels or flip toggles.
         ("ui", "open/show panel request", rf"{_PLEASE}(?:open|show|bring\s+up)\s+(?:me\s+)?(?:my\s+|the\s+)?{_PANEL}\b"),

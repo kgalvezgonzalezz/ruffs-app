@@ -9,6 +9,7 @@ import { sortModelIds } from './modelSort.js';
 import { isAltGrEvent } from './platform.js';
 import { authorizeButton, bindAuthorize } from './mcpAuth.js';
 import currencyModule from './currency.js';
+import { pintarCodigos } from './codigosRecuperacion.js';
 
 let initialized = false;
 let modalEl = null;
@@ -2578,6 +2579,9 @@ function initAccount() {
       }
     });
   }
+
+  // ── RUFFS: códigos de recuperación ──
+  pintarCodigos(el('settings-recovery-content'));
 
   // ── Two-Factor Authentication ──
   const tfaContent = el('settings-2fa-content');

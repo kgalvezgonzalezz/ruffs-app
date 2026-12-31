@@ -160,6 +160,13 @@ ESTILISTAS: list[dict[str, Any]] = [
 ]
 
 _POR_ID = {e["id"]: e for e in ESTILISTAS}
+# La paleta la dibuja la app con esta línea (nombre y #hex): no se genera ninguna imagen con IA.
+REGLA_PALETA = """- PALETA EN IMAGEN: solo cuando el usuario pida VER o que le muestres la paleta (o los colores), agrega una línea exacta por paleta (hasta 3), con 3 a 6 colores, su #hex y su rol; la app la convierte en una imagen con las muestras:
+PALETA: título corto | azul marino #1f2a44 (base), crema #efe6d2 (base), camel #b98a55 (secundario), burdeo #6e1a2b (acento)
+  Usa hex realistas de telas, coherentes con lo que recomiendas (y con los tonos de su closet cuando hables de sus prendas). En el texto no repitas los hex. Si no pidió verla, no pongas la línea: nombra los colores y, si aporta, ofrécele mostrársela."""
+_LINEA_PALETA = re.compile(r"^[ \t>*`_-]*PALETA[ \t*`_]*:(.+)$", re.I | re.M)
+_COLOR_PALETA = re.compile(r"([^,;|#()]*?)[\s:(=`*]*#([0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-z])[`*)]*\s*(?:\(([^)]*)\))?", re.I)
+_HABLA_DE_COLOR = re.compile(r"palet|color|\btonos?\b|tonalidad|\bgama\b", re.I)
 _LINEA_OUTFIT = re.compile(r"^\s*\**\s*OUTFIT\s*\**\s*:\s*(.+?)\s*$", re.I | re.M)
 
 
@@ -240,7 +247,7 @@ LO QUE LLEVA PUESTO AHORA EN SU AVATAR: {puesto}
 {"El usuario aún no crea su avatar (una foto de cuerpo entero); puedes recordárselo si sirve." if not hay_avatar else ""}
 {_bloque_preferencias(preferencias, prendas)}
 CÓMO RESPONDES
-- En español, cercano y claro, como un estilista de confianza. Breve: hasta unas 140 palabras (unas 200 si el outfit lleva muchas piezas), salvo que pidan más detalle.
+- En español, cercano y claro, como un estilista de confianza. Breve: hasta unas 140 palabras (unas 200 si el outfit lleva muchas piezas o es una guía de estilo), salvo que pidan más detalle.
 - Arma los outfits con prendas DEL CLOSET siempre que se pueda y nómbralas por su nombre. Explica en una frase por qué funcionan.
 - COLORES: cada prenda trae el color que escribió el usuario y «tonos», medidos de su foto, con la parte que ocupa cada uno (el primero domina; los demás son rayas, estampado, cuello o detalles). Combina por el tono dominante, pero cuida que los secundarios no choquen con el resto del look (una camisa «blanco 70 %, azul 25 %» pide algo que converse con ese azul). Si la descripción del usuario y los tonos no coinciden, manda la descripción: la luz de la foto puede engañar.
 - Si al closet le falta algo para tu estilo, dilo como sugerencia de compra genérica («te faltaría un chino beige»), sin marcas ni enlaces.
@@ -250,6 +257,8 @@ CÓMO RESPONDES
   - Un look minimalista, deportivo o de playa puede quedar en 3 piezas; uno formal, de invierno o de fiesta puede llegar a 7, 8 o más con cinturón, reloj, lentes, bufanda, etc.
   - Tampoco lo vistas por completo por llenar casilleros: cada pieza debe tener una razón. Recargar un look es un error tan grande como dejarlo incompleto.
   - Si el usuario pide algo concreto («algo simple», «el look completo», «con accesorios», «sin chaqueta»), haz lo que pide.
+- GUÍAS DE ESTILO: si preguntan qué tipos de prendas o qué colores usar para un tipo de outfit u ocasión (o piden comparar varios), responde con una guía: los tipos de prenda que lo arman (con corte y tela) y la paleta (2 o 3 colores base, 1 o 2 secundarios y un acento) con el porqué en una frase. Di qué de eso ya tiene en su closet y qué le falta. Ahí no hace falta proponer un outfit concreto.
+{REGLA_PALETA}
 - Cuando propongas un outfit concreto con prendas del closet, termina con UNA línea exacta, sin nada después, con TODAS las prendas y accesorios del look:
 OUTFIT: id1, id2, id3, …
   Usa solo ids de la lista, como máximo una prenda por categoría (salvo la sobrecamisa, abajo). El vestido reemplaza a superior e inferior. La corbata solo va con una prenda de arriba (superior). No pongas esa línea si no propones un outfit del closet.
@@ -273,6 +282,41 @@ def mensajes(eid: str, historial: list[dict[str, str]], prendas: list[dict[str, 
         if texto:
             salida.append({"role": "user" if m.get("rol") == "usuario" else "assistant", "content": texto})
     return salida
+
+
+def pide_paleta(historial: list[dict[str, str]]) -> bool:
+    """¿Se está hablando de colores? Mira el último mensaje del usuario y, por si solo dice «sí, muéstrame»,
+    la respuesta anterior del estilista (sin contar una paleta que ya se mostró)."""
+    if not historial:
+        return False
+    previos = [str(m.get("texto") or "") for m in historial[-2:]]
+    return any(_HABLA_DE_COLOR.search(_LINEA_PALETA.sub("", t)) for t in previos)
+
+
+def separar_paletas(respuesta: str, maximo: int = 3) -> tuple[str, list[dict[str, Any]]]:
+    """Saca las líneas «PALETA: título | color #hex (rol), …» y devuelve (texto sin ellas, paletas):
+    [{titulo, colores: [{nombre, hex, rol}]}]. Una línea sin al menos dos #hex es texto normal y se queda."""
+    paletas: list[dict[str, Any]] = []
+
+    def leer(m: re.Match) -> str:
+        titulo, barra, lista = m.group(1).partition("|")
+        if not barra:
+            titulo, lista = "", m.group(1)
+        colores: list[dict[str, str]] = []
+        for nombre, hx, rol in _COLOR_PALETA.findall(lista):
+            hx = "#" + (hx if len(hx) == 6 else "".join(c * 2 for c in hx)).lower()
+            if any(c["hex"] == hx for c in colores):
+                continue
+            rol = next((r for r in ("base", "secundario", "acento") if rol.strip().lower().startswith(r[:5])), "")
+            colores.append({"nombre": nombre.strip(" .:-*`")[:28] or hx, "hex": hx, "rol": rol})
+        if len(colores) < 2:
+            return m.group(0)
+        if len(paletas) < maximo:
+            paletas.append({"titulo": titulo.strip(" *`«»\"")[:60], "colores": colores[:6]})
+        return ""
+
+    texto = _LINEA_PALETA.sub(leer, respuesta or "")
+    return re.sub(r"\n{3,}", "\n\n", texto).strip(), paletas
 
 
 _POR_DENTRO = re.compile(r"\bpor\s+(dentro|fuera|encima)\b", re.I)

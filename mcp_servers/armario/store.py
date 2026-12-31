@@ -815,6 +815,17 @@ def _set_config(**valores: str) -> None:
                       "ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor", (k, v))
 
 
+def avatar_oculto() -> bool:
+    """El usuario prefiere que la app muestre una silueta en vez de su foto (la foto se sigue usando para la
+    vista realista)."""
+    return _config("avatar_oculto") == "1"
+
+
+def poner_avatar_oculto(oculto: bool) -> bool:
+    _set_config(avatar_oculto="1" if oculto else "")
+    return bool(oculto)
+
+
 def definir_avatar(datos: bytes) -> dict[str, Any]:
     im = _abrir_imagen(datos)
     huella = _huella(datos)
@@ -1306,6 +1317,7 @@ def estado() -> dict[str, Any]:
         "hf": estado_hf(),
         "vista": vista_realista(),
         "preferencias": preferencias_estilistas(),
+        "avatar_oculto": avatar_oculto(),
     }
 
 

@@ -28,6 +28,11 @@
     <!-- Escenario: el avatar con la ropa puesta -->
     <section class="escenario" aria-label="Tu avatar">
       <div class="foco" aria-hidden="true"></div>
+      <!-- Tapar la foto del avatar con la silueta (para no mostrarla a quien mira la pantalla) -->
+      <button class="ojo-avatar" id="btn-ocultar-avatar" type="button" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path class="ojo-raya" d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span id="ojo-texto">Ocultar</span>
+      </button>
       <div class="tablero">
       <div class="lienzo" id="lienzo">
         <div class="figura" id="figura">
@@ -110,6 +115,11 @@
         <h1>Tu closet <span class="contador" id="contador">0</span></h1>
         <nav class="filtros" id="filtros" aria-label="Categorías"></nav>
       </div>
+      <!-- Atajos: con muchas prendas, los deseos y los outfits quedan lejos -->
+      <nav class="atajos" id="atajos" aria-label="Ir a">
+        <button type="button" data-ir="bloque-deseos" hidden>♡ Lista de deseos <b id="atajo-deseos">0</b></button>
+        <button type="button" data-ir="bloque-outfits" hidden>✦ Outfits <b id="atajo-outfits">0</b></button>
+      </nav>
       <div class="barra-colgador" aria-hidden="true"></div>
       <div class="rejilla" id="rejilla"></div>
       <div class="vacio-closet" id="vacio-closet" hidden>

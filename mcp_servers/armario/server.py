@@ -235,7 +235,9 @@ def estilista(estilista_id: str = "") -> str:
         return estilistas.instrucciones(estilista_id, store.listar_prendas(), [], bool(avatar),
                                         store.preferencias_estilistas()).replace(
             "Cuando propongas un outfit concreto con prendas del closet, termina con UNA línea exacta",
-            "Cuando propongas un outfit concreto, puedes mostrárselo con probar_outfit; si lo prefieres, deja")
+            "Cuando propongas un outfit concreto, puedes mostrárselo con probar_outfit; si lo prefieres, deja").replace(
+            estilistas.REGLA_PALETA,
+            "- Si el usuario pide ver la paleta de colores, dásela como tabla: color, #hex y rol (base, secundario, acento).")
     except KeyError as e:
         return "Error: %s" % e.args[0]
 

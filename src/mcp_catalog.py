@@ -168,6 +168,30 @@ def catalog() -> list[dict]:
             "package": "investment_advisor/server.py",
         },
         {
+            # RUFFS: descarga video y audio de enlaces (mcp_servers/ytdlp_server.py). Activado: el karaoke
+            # desde un enlace de YouTube lo necesita para bajar el MP3.
+            "key": "ytdlp",
+            "id": "ytdlp",
+            "name": "yt-dlp (descargar video y audio)",
+            "command": "{ruffs_python}",
+            "args": ["{ruffs_dir}/mcp_servers/ytdlp_server.py"],
+            "env": {"PYTHONIOENCODING": "utf-8"},
+            "package": "ytdlp_server.py",
+            "enabled": True,
+        },
+        {
+            # RUFFS: quita la voz, sincroniza la letra y hace el video, todo en la CPU (mcp_servers/karaoke).
+            # Id fijo: src/karaoke_chat.py y la selección de herramientas usan «mcp__karaoke__».
+            "key": "karaoke",
+            "id": "karaoke",
+            "name": "Karaoke (quitar la voz y crear videos con la letra)",
+            "command": "{ruffs_python}",
+            "args": ["{ruffs_dir}/mcp_servers/karaoke/server.py"],
+            "env": {"PYTHONIOENCODING": "utf-8"},
+            "package": "karaoke/server.py",
+            "enabled": True,
+        },
+        {
             "key": "rea",
             "name": "REA (ingeniería inversa de apps, binarios y webs)",
             "command": "npx",
@@ -246,7 +270,7 @@ def seed_mcp_catalog(force: bool = False) -> int:
         ids = {s.id for s in existing}
         blob = " ".join(f"{s.command or ''} {s.args or ''} {s.url or ''}" for s in existing).lower()
         for entry in pending:
-            sid = f"catalog_{entry['key']}"
+            sid = entry.get("id") or f"catalog_{entry['key']}"
             if (sid in ids or entry["name"].lower() in names
                     or entry["package"].lower() in blob):
                 continue

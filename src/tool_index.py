@@ -588,6 +588,18 @@ _SERVER_ALIASES = {
                 "probador", "pruébame", "pruebame", "probarme", "vísteme", "visteme", "vestirme", "avatar",
                 "polera", "poleras", "polerón", "poleron", "pantalón", "pantalon", "jeans", "chaqueta",
                 "vestido", "falda", "zapatillas", "qué me pongo", "que me pongo", "combinar ropa"),
+    # RUFFS: descargar video y audio (mcp_servers/ytdlp_server.py)
+    "ytdlp": ("yt-dlp", "ytdlp", "youtube", "youtu.be", "tiktok", "vimeo", "twitch", "soundcloud", "descargar video",
+              "descarga el video", "descarga este video", "descargar el audio", "descarga el audio", "bájame", "bajame",
+              "download video", "download the video", "a mp3", "en mp3", "to mp3"),
+    # RUFFS: karaoke y separación de voz (mcp_servers/karaoke)
+    "karaoke": ("karaoke", "karaokes", "instrumental", "quitar la voz", "quita la voz", "quítale la voz", "quitale la voz",
+                "sin voz", "sacar la voz", "separar la voz", "separa la voz", "aislar la voz", "aísla la voz", "aisla la voz",
+                "pista de audio", "pista musical", "acapella", "a capella", "letra de la canción", "letra de la cancion",
+                "vocal remover", "remove vocals", "remove the vocals", "isolate vocals", "backing track", "sing along",
+                "singalong", "lyrics", "lyric video", "semitono", "semitonos", "medio tono", "medios tonos", "tono y medio",
+                "tono más arriba", "tono mas arriba", "tono más abajo", "tono mas abajo", "tonos más arriba", "tonos mas arriba",
+                "tonos más abajo", "tonos mas abajo", "tono original", "semitone", "semitones"),
     # RUFFS: revisar y recomendar inversiones (mcp_servers/investment_advisor)
     "inversiones": ("inversión", "inversion", "inversiones", "invertir", "invierto", "invierte", "acciones",
                     "etf", "etfs", "fondo mutuo", "fondos mutuos", "portafolio", "cartera de inversión",
@@ -722,6 +734,10 @@ def expand_mcp_selection(selected, query: str, mcp_mgr, tool_idx=None, extra_tex
         named = any(_mentions(a, q) for a in aliases) or any(_mentions_typo(a, words) for a in aliases)
         mentioned = named or any(
             a in _STRONG_ALIASES and _mentions(a, sys_text) for a in aliases)
+        # Karaoke desde un link: primero hay que bajar el MP3.
+        if not mentioned and has_url and "ytdlp" in (key, base.replace("-", "").split(" ")[0]) and any(
+                _mentions(a, q) for a in _SERVER_ALIASES["karaoke"]):
+            mentioned = True
         # Un link en el mensaje es para abrirlo: trae el navegador.
         if not mentioned and has_url and (key in ("playwright", "builtin_browser")
                                           or _BROWSER_SERVER_RE.search(label)):
