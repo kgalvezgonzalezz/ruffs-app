@@ -529,10 +529,11 @@ def setup_chat_routes(
             except Exception as _vt_err:  # noqa: BLE001
                 logger.debug("voice_turn: %s", _vt_err)
 
-        # RUFFS: «Detente» en un chat que espera un karaoke lo cancela de verdad.
+        # RUFFS: «Detente» en un chat que espera un karaoke o una tablatura lo cancela de verdad.
         try:
-            from src import karaoke_chat
-            _nota = await asyncio.to_thread(karaoke_chat.detener, message, session)
+            from src import karaoke_chat, tablaturas_chat
+            _nota = " ".join(filter(None, [await asyncio.to_thread(m.detener, message, session)
+                                           for m in (karaoke_chat, tablaturas_chat)]))
             if _nota:
                 _msg = {"role": "system", "content": _nota}
                 if chat_mode == "agent":

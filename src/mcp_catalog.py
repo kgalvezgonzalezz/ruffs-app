@@ -192,6 +192,18 @@ def catalog() -> list[dict]:
             "enabled": True,
         },
         {
+            # RUFFS: transcribe guitarras, bajo y piano y hace videos que enseñan a tocarlos (mcp_servers/tablaturas).
+            # Id fijo: src/tablaturas_chat.py y la selección de herramientas usan «mcp__tablaturas__».
+            "key": "tablaturas",
+            "id": "tablaturas",
+            "name": "Tablaturas (aprender canciones en guitarra, bajo y piano)",
+            "command": "{ruffs_python}",
+            "args": ["{ruffs_dir}/mcp_servers/tablaturas/server.py"],
+            "env": {"PYTHONIOENCODING": "utf-8"},
+            "package": "tablaturas/server.py",
+            "enabled": True,
+        },
+        {
             "key": "rea",
             "name": "REA (ingeniería inversa de apps, binarios y webs)",
             "command": "npx",

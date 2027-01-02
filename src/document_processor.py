@@ -497,7 +497,8 @@ def build_user_content(
             note = (f"\n\n[Audio attached: {display_name} (id: {fid}, {size_mb:.1f} MB). You cannot hear it: "
                     f"to know what it says, transcribe it with the transcribe_audio tool (file: {fid}). "
                     "If there are several audios, transcribe each one. If it is a song and the user wants a karaoke, "
-                    "the instrumental or the vocals alone, use the karaoke tools instead, with its path.]")
+                    "the instrumental or the vocals alone, use the karaoke tools instead, with its path; for guitar/bass tabs or "
+                    "learning to play it (guitar, bass, piano), use the tablaturas tools with its path.]")
             if content and content[0]["type"] == "text":
                 content[0]["text"] += note
             else:

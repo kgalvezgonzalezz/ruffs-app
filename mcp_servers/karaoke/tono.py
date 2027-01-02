@@ -38,7 +38,18 @@ def cambiar(x: np.ndarray, semitonos: int, sr: int = 44100, cancelar=None) -> np
     if not semitonos or not x.shape[1]:
         return x
     n, nueva = x.shape[1], round(sr * 2 ** (semitonos / 12))
-    r = nueva / sr
+    y = _a_velocidad(_estirar(x, nueva / sr, cancelar, sr // 4), nueva, sr)
+    y = y[:, :n] if y.shape[1] >= n else np.pad(y, ((0, 0), (0, n - y.shape[1])))
+    return _limitar(y, float(np.abs(x).max()))
+
+
+def estirar(x: np.ndarray, r: float, cancelar=None) -> np.ndarray:
+    """Más lenta (r > 1) o más rápida sin cambiar el tono: 1,25 = un 25 % más larga."""
+    return _limitar(_estirar(x, r, cancelar, 0), float(np.abs(x).max()))
+
+
+def _estirar(x: np.ndarray, r: float, cancelar, extra: int) -> np.ndarray:
+    n = x.shape[1]
     w = np.sqrt(0.5 - 0.5 * np.cos(2 * np.pi * np.arange(N) / N)).astype(np.float32)
     z = np.pad(x, ((0, 0), (2 * N, 3 * N)))
     cuadros = int(np.ceil(n * r / SALTO)) + 5
@@ -67,9 +78,7 @@ def cambiar(x: np.ndarray, semitonos: int, sr: int = 44100, cancelar=None) -> np
                 giro = g[np.searchsorted((picos[1:] + picos[:-1] + 1) // 2, k, side="right")]
         antes = a
         y[:, j * SALTO:j * SALTO + N] += np.fft.irfft(X * np.exp(1j * giro), axis=1).astype(np.float32) * w
-    y = _a_velocidad(y[:, N // 2:N // 2 + int(n * r) + sr // 4] / 2, nueva, sr)      # /2: suma de las ventanas (Hann, 75 %)
-    y = y[:, :n] if y.shape[1] >= n else np.pad(y, ((0, 0), (0, n - y.shape[1])))
-    return _limitar(y, float(np.abs(x).max()))
+    return y[:, N // 2:N // 2 + int(n * r) + extra] / 2    # /2: suma de las ventanas (Hann, 75 %)
 
 
 def _limitar(y: np.ndarray, tope: float) -> np.ndarray:

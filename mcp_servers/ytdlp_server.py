@@ -62,7 +62,8 @@ mcp = FastMCP(
         "contenido con derechos de autor no autorizado no es responsabilidad del server. "
         "Para un karaoke desde un enlace: ytdlp_descargar(url, solo_audio=true), luego "
         "ytdlp_estado(job_id, esperar_segundos=30) hasta 'completado', y pasa la ruta del .mp3 de "
-        "'archivos' a crear_karaoke, con titulo y artista separados (sacalos del titulo del video)."
+        "'archivos' a crear_karaoke, con titulo y artista separados (sacalos del titulo del video). "
+        "Para una tablatura o un video que ensene a tocar la cancion es igual, con crear_tablatura."
     ),
 )
 

@@ -30,7 +30,7 @@ def test_seeds_disabled_entries_once(db):
     s = db()
     rows = s.query(McpServer).all()
     assert len(rows) == len(catalog())
-    assert {r.id for r in rows if r.is_enabled} == {"karaoke", "ytdlp"}   # lo demás no arranca solo
+    assert {r.id for r in rows if r.is_enabled} == {"karaoke", "tablaturas", "ytdlp"}   # lo demás no arranca solo
     fs = next(r for r in rows if r.id == "catalog_filesystem")
     assert json.loads(fs.args)[-1] == os.path.expanduser("~")  # ruta del equipo de destino
     s.close()
@@ -89,7 +89,7 @@ def test_playwright_seeded_enabled_only_when_cached(db, monkeypatch):
     s = db()
     rows = {r.id: r for r in s.query(McpServer).all()}
     assert rows[cat.BROWSER_SERVER_ID].is_enabled is True
-    assert all(not r.is_enabled for k, r in rows.items() if k not in (cat.BROWSER_SERVER_ID, "karaoke", "ytdlp"))
+    assert all(not r.is_enabled for k, r in rows.items() if k not in (cat.BROWSER_SERVER_ID, "karaoke", "tablaturas", "ytdlp"))
     s.close()
 
 
@@ -106,7 +106,7 @@ def test_old_installs_receive_only_the_new_entries(db, tmp_path):
     assert added == len(new_keys) and {"ghidra", "rea", "agent_desktop", "hyperframes"} <= set(new_keys)
     s = db()
     ids = {r.id for r in s.query(McpServer).all()}
-    assert ids == {k if k in ("karaoke", "ytdlp") else f"catalog_{k}" for k in new_keys}
+    assert ids == {k if k in ("karaoke", "tablaturas", "ytdlp") else f"catalog_{k}" for k in new_keys}
     s.close()
 
 

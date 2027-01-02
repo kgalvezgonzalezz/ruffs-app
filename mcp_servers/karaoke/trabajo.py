@@ -69,9 +69,19 @@ def _turno(pid: str) -> None:
         yo = proyecto.leer(pid)
         otros = [d for d in proyecto.listar() if d["id"] != pid and d["estado"] in proyecto.ACTIVOS
                  and (d["estado"] == "trabajando" or (d.get("lanzado", 0), d["id"]) < (yo.get("lanzado", 0), pid))]
-        if not otros:
+        if not otros and not _tablatura_en_marcha():
             return
         time.sleep(3)
+
+
+def _tablatura_en_marcha() -> bool:
+    """Las tablaturas también ocupan la CPU entera: no van al mismo tiempo."""
+    try:
+        from mcp_servers.tablaturas import proyecto as tab
+
+        return any(d["estado"] == "trabajando" for d in tab.listar())
+    except (ImportError, OSError):
+        return False
 
 
 def _tono(x: np.ndarray, a: float, b: float) -> float:

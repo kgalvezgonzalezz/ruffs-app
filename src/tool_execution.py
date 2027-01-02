@@ -1366,6 +1366,12 @@ async def execute_tool_block(
                     result = await asyncio.to_thread(karaoke_chat.despues, tool, result, session_id, owner)
                 except Exception as e:  # nunca rompe la herramienta
                     logger.warning("karaoke_chat: %s", e)
+            elif tool.startswith("mcp__tablaturas__"):
+                try:
+                    from src import tablaturas_chat
+                    result = await asyncio.to_thread(tablaturas_chat.despues, tool, result, session_id, owner)
+                except Exception as e:
+                    logger.warning("tablaturas_chat: %s", e)
         else:
             desc = f"mcp: {tool}"
             result = {"error": "MCP manager not available", "exit_code": 1}

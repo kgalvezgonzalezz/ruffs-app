@@ -52,6 +52,9 @@ _HACER = (r"(?:crea(?:r|me|lo)?|haz(?:me|le|lo)?|hacer(?:me|le|lo)?|hagas|gen[e�
 
 # RUFFS: «bájame este video https://youtu.be/…» o «hazme el karaoke de https://…» no piden un resumen del video.
 _ENLACE_YT = r"https?://(?:[\w-]+\.)?(?:youtube\.com|youtu\.be)/"
+# RUFFS: tablaturas y videos para aprender una canción (mcp_servers/tablaturas).
+_TABLATURA = (r"(?:tablaturas?|synthesia|(?:tabs?|tutorial\w*|video\s+tutorial)\s+(?:de\s+|para\s+)?(?:la\s+|el\s+)?(?:guitarras?|bajos?|piano)|"
+              r"(?:guitar|bass|piano)\s+(?:tabs?|tutorial))")
 _DESCARGA_ENLACE = (rf"{_NO_PREGUNTA}(?=[\s\S]*\b(?:desc[aá]rg\w+|b[aá]ja(?:r|me|lo|la|melo|mela|rlo|rme)|download|convi[eé]rt\w+|"
                     rf"convertir\w*|mp3|mp4)\b)[\s\S]*{_ENLACE_YT}")
 
@@ -59,7 +62,7 @@ _DESCARGA_ENLACE = (rf"{_NO_PREGUNTA}(?=[\s\S]*\b(?:desc[aá]rg\w+|b[aá]ja(?:r|
 def youtube_para_usar(text: str) -> bool:
     """¿El enlace de YouTube es para descargarlo o hacer un karaoke (y no para resumirlo)?"""
     t = text or ""
-    return bool(re.search(_ENLACE_YT, t, re.I)) and classify_tool_intent(t).category in ("karaoke", "download")
+    return bool(re.search(_ENLACE_YT, t, re.I)) and classify_tool_intent(t).category in ("karaoke", "tablatura", "download")
 
 
 _ROUTING_PATTERNS: tuple[tuple[str, str, Pattern[str]], ...] = tuple(
@@ -98,6 +101,10 @@ _ROUTING_PATTERNS: tuple[tuple[str, str, Pattern[str]], ...] = tuple(
         # sus herramientas. Sin ellas el modelo solo puede adivinar nombres de herramientas.
         ("karaoke", "karaoke request", rf"{_NO_PREGUNTA}.*?\b{_HACER}\b.{{0,160}}\bkaraokes?\b"),
         ("karaoke", "karaoke from link request", rf"{_NO_PREGUNTA}(?=[\s\S]*\bkaraokes?\b)[\s\S]*https?://"),
+        ("tablatura", "tablature request", rf"{_NO_PREGUNTA}.*?\b{_HACER}\b.{{0,160}}\b{_TABLATURA}\b"),
+        ("tablatura", "tablature from link request", rf"{_NO_PREGUNTA}(?=[\s\S]*\b{_TABLATURA}\b)[\s\S]*https?://"),
+        ("tablatura", "learn to play request", rf"{_NO_PREGUNTA}.*?\b(?:ens[eé][ñn]\w*|aprend\w+|teach|learn)\b.{{0,60}}\b(?:tocar|play)\b.{{0,120}}(?:https?://|\b(?:canci[oó]n|tema|song|guitarra|bajo|piano|guitar|bass)\b)"),
+        ("tablatura", "tablature status request", rf"\b(?:c[oó]mo\s+va|ya\s+est[aá]|estado\s+del?|cancela(?:r)?|borra(?:r)?|corr[ei][gj]\w*|cambia(?:r|le)?)\b.{{0,60}}\b{_TABLATURA}\b"),
         ("download", "download from link request", _DESCARGA_ENLACE),
         ("karaoke", "karaoke status request", r"\b(?:c[oó]mo\s+va|ya\s+est[aá]|estado\s+del?|cancela(?:r)?|borra(?:r)?|corr[ei][gj]\w*|cambia(?:r|le)?)\b.{0,60}\bkaraoke\b"),
         ("karaoke", "karaoke pitch request", rf"{_NO_PREGUNTA}.*?\b(?:s[uú]b\w*|b[aá]j\w*|cambi\w+|pon\w*|d[eé]ja\w*|transp\w+|raise|lower)\b.{{0,60}}\b(?:medios?\s+tonos?|semiton\w+|tono\s+y\s+medio|(?:dos|tres|cuatro|cinco|seis|[2-6])\s+tonos)\b"),

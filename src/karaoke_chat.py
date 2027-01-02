@@ -40,17 +40,15 @@ def _datos(result: Dict[str, Any]) -> Optional[dict]:
     return None
 
 
-def _entregar(owner: Optional[str], ruta: str) -> Optional[Dict[str, Any]]:
+def _entregar(owner: Optional[str], ruta: str, carpeta: Optional[Path] = None, tipos: tuple = (".mp4", ".mp3")) -> Optional[Dict[str, Any]]:
     """Pone el archivo a disposición de su dueño. Sin leerlo entero en memoria y, si se puede, sin duplicarlo."""
     import uuid
 
     from src import office_files as of
 
-    base = (ROOT / "data" / "karaoke").resolve()
-    if os.environ.get("RUFFS_KARAOKE_DIR"):
-        base = Path(os.environ["RUFFS_KARAOKE_DIR"]).resolve()
+    base = Path(carpeta or os.environ.get("RUFFS_KARAOKE_DIR") or ROOT / "data" / "karaoke").resolve()
     p = Path(ruta).resolve()
-    if base not in p.parents or not p.is_file() or p.suffix.lower() not in (".mp4", ".mp3"):
+    if base not in p.parents or not p.is_file() or p.suffix.lower() not in tipos:
         return None
     nombre = p.name
     st = p.stat()

@@ -592,6 +592,12 @@ _SERVER_ALIASES = {
     "ytdlp": ("yt-dlp", "ytdlp", "youtube", "youtu.be", "tiktok", "vimeo", "twitch", "soundcloud", "descargar video",
               "descarga el video", "descarga este video", "descargar el audio", "descarga el audio", "bájame", "bajame",
               "download video", "download the video", "a mp3", "en mp3", "to mp3"),
+    # RUFFS: tablaturas de guitarra y bajo, y piano con notas que caen (mcp_servers/tablaturas)
+    "tablaturas": ("tablatura", "tablaturas", "synthesia", "guitarra", "guitarras", "piano", "bajista", "línea de bajo",
+                   "linea de bajo", "tab de bajo", "tabs de bajo", "bajo eléctrico", "bajo electrico", "acordes de la canción",
+                   "acordes de la cancion", "punteo", "riff", "cómo tocar", "como tocar", "aprender a tocar", "enséñame a tocar",
+                   "ensename a tocar", "tocar la canción", "tocar la cancion", "tocar esta canción", "tocar esta cancion",
+                   "guitar tab", "guitar tabs", "bass tab", "bass tabs", "bass line", "how to play", "piano tutorial"),
     # RUFFS: karaoke y separación de voz (mcp_servers/karaoke)
     "karaoke": ("karaoke", "karaokes", "instrumental", "quitar la voz", "quita la voz", "quítale la voz", "quitale la voz",
                 "sin voz", "sacar la voz", "separar la voz", "separa la voz", "aislar la voz", "aísla la voz", "aisla la voz",
@@ -734,9 +740,9 @@ def expand_mcp_selection(selected, query: str, mcp_mgr, tool_idx=None, extra_tex
         named = any(_mentions(a, q) for a in aliases) or any(_mentions_typo(a, words) for a in aliases)
         mentioned = named or any(
             a in _STRONG_ALIASES and _mentions(a, sys_text) for a in aliases)
-        # Karaoke desde un link: primero hay que bajar el MP3.
+        # Karaoke o tablatura desde un link: primero hay que bajar el MP3.
         if not mentioned and has_url and "ytdlp" in (key, base.replace("-", "").split(" ")[0]) and any(
-                _mentions(a, q) for a in _SERVER_ALIASES["karaoke"]):
+                _mentions(a, q) for a in _SERVER_ALIASES["karaoke"] + _SERVER_ALIASES["tablaturas"]):
             mentioned = True
         # Un link en el mensaje es para abrirlo: trae el navegador.
         if not mentioned and has_url and (key in ("playwright", "builtin_browser")
