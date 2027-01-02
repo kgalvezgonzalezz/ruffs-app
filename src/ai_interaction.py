@@ -975,10 +975,17 @@ async def do_manage_memory(content: str, session_id: Optional[str] = None, owner
     elif action == "add":
         if len(lines) < 2:
             return {"error": "Add needs line 2: memory text"}
-        text = lines[1].strip()
-        category = lines[2].strip().lower() if len(lines) > 2 and lines[2].strip() else "fact"
+        # RUFFS: la última línea es la categoría solo si lo es de verdad; si no, es parte del texto.
+        resto = [l.strip() for l in lines[1:] if l.strip()]
+        category = "fact"
+        if len(resto) > 1 and resto[-1].lower() in ("fact", "event", "contact", "preference"):
+            category = resto.pop().lower()
+        text = " ".join(resto)
         if not text:
             return {"error": "Memory text cannot be empty"}
+        repetidas = _memory_manager.find_duplicates(text, _wsm.filter_memories(_memory_manager.load(owner=owner), _ws_id))
+        if repetidas:
+            return {"action": "add", "memory_id": repetidas[0].get("id"), "results": f"Memory already exists: {text}"}
 
         entry = _memory_manager.add_entry(text, source="ai_agent", category=category, owner=owner)
         if _ws_id:

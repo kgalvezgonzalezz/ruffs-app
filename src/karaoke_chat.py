@@ -40,7 +40,16 @@ def _datos(result: Dict[str, Any]) -> Optional[dict]:
     return None
 
 
-def _entregar(owner: Optional[str], ruta: str, carpeta: Optional[Path] = None, tipos: tuple = (".mp4", ".mp3")) -> Optional[Dict[str, Any]]:
+def _fuera(proyecto, pid: str) -> set:
+    """Archivos de ese trabajo que se dejaron en la carpeta que eligió el usuario (según el propio proyecto)."""
+    try:
+        return {str(v[0]) for v in (proyecto.leer(pid).get("fuera") or {}).values()}
+    except (ValueError, OSError, IndexError, TypeError):
+        return set()
+
+
+def _entregar(owner: Optional[str], ruta: str, carpeta: Optional[Path] = None, tipos: tuple = (".mp4", ".mp3"),
+              fuera: Any = ()) -> Optional[Dict[str, Any]]:
     """Pone el archivo a disposición de su dueño. Sin leerlo entero en memoria y, si se puede, sin duplicarlo."""
     import uuid
 
@@ -48,10 +57,12 @@ def _entregar(owner: Optional[str], ruta: str, carpeta: Optional[Path] = None, t
 
     base = Path(carpeta or os.environ.get("RUFFS_KARAOKE_DIR") or ROOT / "data" / "karaoke").resolve()
     p = Path(ruta).resolve()
-    if base not in p.parents or not p.is_file() or p.suffix.lower() not in tipos:
+    if (base not in p.parents and str(ruta) not in fuera) or not p.is_file() or p.suffix.lower() not in tipos:
         return None
     nombre = p.name
     st = p.stat()
+    if base not in p.parents:                               # en la carpeta del usuario: un enlace, sin copiarlo
+        return _tarjeta(of, of.enlazar(owner, str(p)), nombre, st.st_size)
     destino = Path(of._owner_dir(owner))
     for q in destino.glob("*__" + re.sub(r"([\[\]*?])", r"[\1]", nombre)):      # ya entregado: mismo enlace
         s = q.stat()
@@ -147,7 +158,10 @@ def despues(tool: str, result: Dict[str, Any], session_id: Optional[str], owner:
     if nombre == "estado_karaoke" and d.get("estado") == "listo":
         from src import artifacts
 
-        archivos = [t for t in (_entregar(owner, a) for a in d.get("archivos") or []) if t]
+        from mcp_servers.karaoke import proyecto
+
+        fuera = _fuera(proyecto, d["id"])
+        archivos = [t for t in (_entregar(owner, a, fuera=fuera) for a in d.get("archivos") or []) if t]
         if archivos:
             return artifacts.attach(result, archivos)
     return result

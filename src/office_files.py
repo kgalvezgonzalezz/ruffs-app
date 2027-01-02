@@ -16,9 +16,12 @@ cómoda de descargarlo (menos aún desde el teléfono). Aquí:
 from __future__ import annotations
 
 import datetime as _dt
+import filecmp
 import io
+import json
 import os
 import re
+import threading
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -66,10 +69,61 @@ def save_file(owner: Optional[str], filename: str, data: bytes) -> Tuple[str, st
     return fid, path
 
 
+_ENLACES_LOCK = threading.Lock()
+
+
+def _enlaces_path() -> str:
+    from src.constants import DATA_DIR
+    return os.path.join(DATA_DIR, "enlaces_archivos.json")
+
+
+def _enlaces() -> Dict[str, Any]:
+    try:
+        with open(_enlaces_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def enlazar(owner: Optional[str], ruta: str) -> str:
+    """Id para entregar un archivo que se queda donde está (p. ej. un video en otro disco), sin copiarlo.
+    Solo lo llama código de RUFFS con rutas que él mismo creó; nunca con una que diga el modelo."""
+    with _ENLACES_LOCK:
+        d, dueno = _enlaces(), {"owner": owner or "", "ruta": ruta}
+        # Copias idénticas de una entrega anterior: su tarjeta pasa a abrir este archivo y dejan de ocupar espacio.
+        viejas = []
+        for entry in os.listdir(_owner_dir(owner)):
+            fid, sep, nombre = entry.partition("__")
+            q = os.path.join(_owner_dir(owner), entry)
+            if sep and _ID_RE.match(fid) and nombre == os.path.basename(ruta) and not os.path.samefile(q, ruta) \
+                    and filecmp.cmp(q, ruta, shallow=False):
+                viejas.append((fid, q))
+        ya = next((fid for fid, e in d.items() if e == dueno), None)
+        if ya and not viejas:
+            return ya
+        fid = ya or (viejas[0][0] if viejas else uuid.uuid4().hex)
+        d.update({f: dueno for f in [fid] + [v[0] for v in viejas]})
+        t = _enlaces_path() + ".tmp"
+        with open(t, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(t, _enlaces_path())
+        for _, q in viejas:
+            try:
+                os.unlink(q)
+            except OSError:
+                pass                                        # abierta ahora: se queda, no estorba
+        return fid
+
+
 def find_file(owner: Optional[str], file_id: str) -> Optional[Tuple[str, str]]:
     """(ruta, nombre) del archivo ``file_id`` de ``owner``, o None."""
     if not _ID_RE.match(file_id or ""):
         return None
+    e = _enlaces().get(file_id)
+    if e:
+        ok = e.get("owner") == (owner or "") and os.path.isfile(e.get("ruta") or "")
+        return (e["ruta"], os.path.basename(e["ruta"])) if ok else None
     d = _owner_dir(owner)
     for entry in os.listdir(d):
         if entry.startswith(file_id + "__"):

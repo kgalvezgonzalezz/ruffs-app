@@ -46,7 +46,7 @@ completa (BabySlakh), contando como acierto la nota correcta a ±50 ms (F1; 1,00
 
 ## Herramientas
 
-`crear_tablatura`, `estado_tablatura`, `ver_tablatura`, `corregir_tablatura`, `listar_tablaturas`, `cancelar_tablatura`,
+`crear_tablatura`, `estado_tablatura`, `ver_tablatura`, `corregir_tablatura`, `listar_tablaturas`, `carpeta_tablaturas`, `cancelar_tablatura`,
 `borrar_tablatura`.
 
 * **Practicar:** `velocidad` 40-100 (más lento, mismo tono) y `audio_del_video`: `original`, `resaltar`, `sin_instrumento`

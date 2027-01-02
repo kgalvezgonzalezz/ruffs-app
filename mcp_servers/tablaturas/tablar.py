@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 
 import numpy as np  # noqa: E402
 
-from mcp_servers.karaoke import letra, proyecto as pk, separar as audio, tono  # noqa: E402
+from mcp_servers.karaoke import destino, letra, proyecto as pk, separar as audio, tono  # noqa: E402
 from mcp_servers.tablaturas import compas, mastil, midi, modelos, proyecto, teclado, transcribir as T, trastes  # noqa: E402
 from mcp_servers.tablaturas import dibujo  # noqa: E402
 
@@ -271,7 +271,8 @@ def hacer(pid: str) -> None:
     for i, p in enumerate(N["partes"]):
         nombre = "%s (%s%s).mp4" % (base, p["nombre"].lower(), ", %d %%" % vel if vel < 100 else "")
         usados.add(nombre)
-        if hacer_estas is not None and p["nombre"] not in hacer_estas and (c / nombre).is_file():
+        if hacer_estas is not None and p["nombre"] not in hacer_estas and (
+                (c / nombre).is_file() or destino.sigue(d.get("fuera") or {}, nombre)):
             videos[p["nombre"]] = nombre
             continue
         av.etapa("video:%d" % i, "Dibujando el video: %s" % p["nombre"].lower())
@@ -325,8 +326,9 @@ def hacer(pid: str) -> None:
     for p in N["partes"]:
         if p["dudosas"] >= 15:
             avisos.append("%s: %d %% de las notas son dudosas; conviene revisarla." % (p["nombre"], p["dudosas"]))
+    final = destino.terminar(proyecto, pid, archivos, avisos)
     d = proyecto.leer(pid)
-    proyecto.cambiar(pid, estado="listo", etapa="Listo", progreso=100, error="", retomado=0, faltan_s=0, archivos=archivos, avisos=avisos,
+    proyecto.cambiar(pid, estado="listo", etapa="Listo", progreso=100, error="", retomado=0, faltan_s=0, **final,
                      pendientes=[], terminado=time.time(), tardo_s=int(time.time() - (d.get("empezado") or time.time())))
 
 

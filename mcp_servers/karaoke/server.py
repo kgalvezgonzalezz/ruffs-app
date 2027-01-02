@@ -9,6 +9,7 @@ Herramientas:
 * ver_letra         -> la letra usada, con número de verso, minuto, quién canta y qué quedó en duda
 * corregir_karaoke  -> cambia letra, voces, fondo, tiempos… sin volver a separar la voz
 * buscar_letra      -> letras candidatas en línea (LRCLIB / lyrics.ovh)
+* carpeta_karaokes  -> la carpeta donde quedan siempre los archivos terminados
 * listar_karaokes, cancelar_karaoke, borrar_karaoke
 
 Todo se procesa en el equipo, en la CPU. A internet solo sale el título, el artista y la
@@ -28,7 +29,7 @@ if str(ROOT) not in sys.path:
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
-from mcp_servers.karaoke import letra as L, proyecto, tono  # noqa: E402
+from mcp_servers.karaoke import destino, letra as L, proyecto, tono  # noqa: E402
 from mcp_servers.karaoke.fondos import TEMAS  # noqa: E402
 
 mcp = FastMCP(
@@ -45,6 +46,8 @@ mcp = FastMCP(
         "(quien_canta) para que cada voz tenga su color; ver_letra da el tono de cada verso como pista. "
         "Cambio de tono: semitonos (medio tono = 1, un tono = 2; negativo = más bajo) en crear_karaoke. Si el karaoke ya está "
         "hecho, no crees otro: corregir_karaoke(id, semitonos=…), con el id de listar_karaokes, solo rehace el video. "
+        "Si el usuario quiere que los karaokes queden siempre en otra carpeta o disco, llama a carpeta_karaokes una vez: RUFFS lo "
+        "recuerda y los deja ahí sin otra copia; no los copies ni los borres tú. "
         "No escribas la letra completa en el chat."
     ),
 )
@@ -71,9 +74,11 @@ def _quien(quien: str) -> dict[str, str]:
     return out
 
 
-def _lanzado(e: dict[str, Any], sigue: str) -> str:
+def _lanzado(e: dict[str, Any], sigue: str, carpeta: str = "") -> str:
     """Respuesta al crear. Lanza el trabajo, salvo que ya se estuviera haciendo uno igual."""
     if e.get("repetido"):
+        if carpeta.strip():                                 # lo volvió a pedir, pero en otra carpeta
+            proyecto.cambiar(e["id"], opciones={**e["opciones"], "carpeta": destino.elegir(carpeta, proyecto.base())})
         return _json({"id": e["id"], "estado": e["estado"], "progreso": "%d %%" % e.get("progreso", 0), "ya_estaba_en_marcha": True,
                       "que_sigue": "Es la misma canción con las mismas opciones, así que no se creó otro: sigue con este id. "
                       "No consultes en bucle: dile al usuario que ya se está haciendo y que le avisarás."})
@@ -111,7 +116,7 @@ def _opciones(**k) -> dict[str, Any]:
 @mcp.tool()
 def crear_karaoke(audio: str, titulo: str = "", artista: str = "", letra: str = "", idioma: str = "", fondo: str = "auto",
                   voces: str = "", quien_canta: str = "", coros: str = "quitar", voz_guia: int = 0, calidad: str = "maxima",
-                  resolucion: str = "1080p", semitonos: float = 0) -> str:
+                  resolucion: str = "1080p", semitonos: float = 0, carpeta: str = "") -> str:
     """Crea un video de karaoke (MP4) y su instrumental (MP3) a partir de una canción. Devuelve un id; tarda 10-20 min.
 
     audio: ruta del archivo (mp3, m4a, wav, flac, video…). O el id del adjunto del chat (32 letras y números + .mp3).
@@ -124,22 +129,25 @@ def crear_karaoke(audio: str, titulo: str = "", artista: str = "", letra: str = 
     coros: quitar (instrumental limpio) o mantener (deja los coros de fondo). voz_guia: 0-100, volumen de la voz
     original como guía. calidad: maxima o rapida. resolucion: 1080p o 720p.
     semitonos: sube (positivo) o baja (negativo) el tono de la música sin cambiar su velocidad, de -12 a 12, en enteros:
-    medio tono = 1, un tono = 2, un tono y medio = 3, dos tonos = 4. «Dos tonos más abajo» = -4."""
+    medio tono = 1, un tono = 2, un tono y medio = 3, dos tonos = 4. «Dos tonos más abajo» = -4.
+    carpeta: dónde dejar los archivos, solo si el usuario la pide para esta vez («E:\\KARAOKE»). Vacío = la de siempre; para
+    cambiar la de siempre usa carpeta_karaokes."""
     try:
-        e = proyecto.crear(audio, _opciones(**{k: v for k, v in locals().items() if k != "audio"}))
+        op = _opciones(**{k: v for k, v in locals().items() if k not in ("audio", "carpeta")})
+        e = proyecto.crear(audio, {**op, "carpeta": destino.elegir(carpeta, proyecto.base())})
         return _lanzado(e, "Trabaja solo en segundo plano (unos 10-20 minutos; la primera vez más, porque descarga los modelos). "
-                        "No consultes en bucle: avisa al usuario y espera.")
+                        "No consultes en bucle: avisa al usuario y espera.", carpeta)
     except (ValueError, OSError) as x:
         return "Error: %s" % x
 
 
 @mcp.tool()
-def separar_voz(audio: str, calidad: str = "maxima", coros: str = "quitar") -> str:
+def separar_voz(audio: str, calidad: str = "maxima", coros: str = "quitar", carpeta: str = "") -> str:
     """Separa una canción en dos MP3: instrumental (sin voz) y voz sola. Sin video. Devuelve un id; tarda unos minutos.
-    coros: quitar o mantener en el instrumental. calidad: maxima o rapida."""
+    coros: quitar o mantener en el instrumental. calidad: maxima o rapida. carpeta: igual que en crear_karaoke."""
     try:
-        e = proyecto.crear(audio, _opciones(calidad=calidad, coros=coros), tipo="separar")
-        return _lanzado(e, "Trabaja solo en segundo plano. No consultes en bucle.")
+        e = proyecto.crear(audio, {**_opciones(calidad=calidad, coros=coros), "carpeta": destino.elegir(carpeta, proyecto.base())}, tipo="separar")
+        return _lanzado(e, "Trabaja solo en segundo plano. No consultes en bucle.", carpeta)
     except (ValueError, OSError) as x:
         return "Error: %s" % x
 
@@ -163,7 +171,7 @@ def estado_karaoke(id: str) -> str:
             out["faltan_aprox"] = _tiempo(d["faltan_s"])
     elif d["estado"] == "listo":
         c = proyecto.carpeta(d["id"])
-        out |= {"tardo": _tiempo(d.get("tardo_s")), "archivos": [str(c / a) for a in d.get("archivos", [])]}
+        out |= {"tardo": _tiempo(d.get("tardo_s")), **destino.en_estado(d, c)}
         if d["tipo"] == "karaoke":
             out |= {"letra": d.get("origen_letra"), "coincide_con_la_voz": None if d.get("coincide") is None else "%d %%" % round(d["coincide"] * 100),
                     "idioma": d.get("idioma"), "fondo": d.get("fondo"), "voces": d.get("voces") or [], "tono": _tono(d["opciones"])}
@@ -250,6 +258,7 @@ def corregir_karaoke(id: str, cambios_de_letra: str = "", letra: str = "", quien
                               "semitonos": (0 if tono_original else op.get("semitonos") or 0) + tono.validar(semitonos)})
         nuevas |= {"voces": op.get("voces", []), "quien_canta": op.get("quien_canta", {}),
                    "desfase": round(float(op.get("desfase") or 0) + max(-10000, min(10000, desfase_ms)) / 1000, 3)}
+        nuevas |= {k: op[k] for k in ("carpeta",) if k in op}
         proyecto.cambiar(d["id"], opciones=nuevas)
         proyecto.lanzar(d["id"], desde)
     except (ValueError, OSError) as x:
@@ -307,6 +316,18 @@ def buscar_letra(titulo: str, artista: str = "") -> str:
 
 
 @mcp.tool()
+def carpeta_karaokes(carpeta: str = "", mover_los_hechos: bool = False) -> str:
+    """La carpeta donde quedan SIEMPRE los karaokes terminados (video e instrumental). Úsala cuando el usuario diga «guárdalos
+    siempre en E:\\KARAOKE» o «que no queden en el disco C»: se recuerda para todos los chats, no queda otra copia y no hay
+    que copiar ni borrar nada después. Si la carpeta no existe, la crea.
+    carpeta: ruta completa; vacío = decir cuál es; «normal» = volver a la de RUFFS. mover_los_hechos: lleva también los ya terminados."""
+    try:
+        return _json(destino.respuesta(proyecto, carpeta, mover_los_hechos, "los karaokes"))
+    except (ValueError, OSError) as x:
+        return "Error: %s" % x
+
+
+@mcp.tool()
 def listar_karaokes() -> str:
     """Karaokes y separaciones guardados: id, título, tono, estado y tamaño."""
     out = [{"id": d["id"], "tipo": d["tipo"], "titulo": d.get("titulo") or d["nombre_original"], "artista": d.get("artista", ""),
@@ -329,7 +350,7 @@ def cancelar_karaoke(id: str) -> str:
 
 @mcp.tool()
 def borrar_karaoke(id: str, confirmar: bool = False) -> str:
-    """Borra un karaoke con todos sus archivos (no toca la canción original del usuario). Pregunta antes de confirmar=true."""
+    """Borra un karaoke con todos sus archivos (no toca la canción original del usuario ni lo guardado en su carpeta). Pregunta antes de confirmar=true."""
     try:
         d = proyecto.ver(id.strip())
         if not confirmar:

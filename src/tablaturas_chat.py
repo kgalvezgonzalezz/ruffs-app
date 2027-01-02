@@ -87,10 +87,12 @@ def despues(tool: str, result: Dict[str, Any], session_id: Optional[str], owner:
                                  "marcha y termina tu turno: no esperes con timeout, sleep ni consultas.]")
         return result
     if nombre == "estado_tablatura" and d.get("estado") == "listo":
+        from mcp_servers.tablaturas import proyecto
         from src import artifacts
 
+        fuera = _k._fuera(proyecto, d["id"])
         base = Path(os.environ.get("RUFFS_TABLATURAS_DIR") or _k.ROOT / "data" / "tablaturas")
-        archivos = [t for t in (_k._entregar(owner, a, base, (".mp4", ".txt", ".mid")) for a in d.get("archivos") or []) if t]
+        archivos = [t for t in (_k._entregar(owner, a, base, (".mp4", ".txt", ".mid"), fuera) for a in d.get("archivos") or []) if t]
         if archivos:
             return artifacts.attach(result, archivos)
     return result

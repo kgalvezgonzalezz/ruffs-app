@@ -1,6 +1,7 @@
 """Tablaturas (mcp_servers/tablaturas): digitación, manos, compases, MIDI, videos, correcciones y unión con el chat."""
 
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -430,3 +431,34 @@ def test_un_enlace_para_tablatura_no_pide_el_resumen_del_video():
     from src.action_intents import youtube_para_usar
     assert youtube_para_usar("créame la tablatura de guitarra de https://youtu.be/dQw4w9WgXcQ")
     assert not youtube_para_usar("¿de qué trata https://youtu.be/dQw4w9WgXcQ?")
+
+
+# ── carpeta de destino ───────────────────────────────────────────────────────
+
+def test_carpeta_elegida_y_corregir_una_parte_no_redibuja_las_demas(casa, monkeypatch, tmp_path):
+    from mcp_servers.karaoke import separar
+    from mcp_servers.tablaturas import tablar
+
+    d = tmp_path / "TABLATURAS"
+    assert json.loads(server.carpeta_tablaturas(str(d)))["carpeta"] == str(d) and d.is_dir()
+    hechos = []
+    monkeypatch.setattr(proyecto, "lanzar", lambda i: None)
+    monkeypatch.setattr(tablar.dibujo, "escribir", lambda e, y, sr, ruta, *a: (hechos.append(1), open(ruta, "wb").write(b"v%d" % len(hechos))))
+    i = _proyecto_listo(casa)
+    c = proyecto.carpeta(i)
+    t = np.arange(separar.SR * 3) / separar.SR
+    separar.guardar(str(c / "original.mp3"), np.stack([0.3 * np.sin(2 * np.pi * 220 * t)] * 2).astype(np.float32))
+    N = json.loads((c / "notas.json").read_text(encoding="utf-8"))
+    N["partes"].append(dict(json.loads(json.dumps(N["partes"][0])), nombre="Guitarra 2"))
+    proyecto.guardar_json(c / "notas.json", N)
+    tablar.hacer(i)
+    e = json.loads(server.estado_tablatura(i))
+    assert len(hechos) == 2 and len(e["archivos"]) == 4 and "NO los borres" in e["importante"]
+    assert all(os.path.dirname(a) == str(d) and os.path.isfile(a) for a in e["archivos"])
+    assert not [p for p in c.iterdir() if p.suffix in (".mp4", ".mid")]
+    server.corregir_tablatura(i, cambios="borrar 1", parte="Guitarra 2")
+    tablar.hacer(i)
+    f = json.loads(server.estado_tablatura(i))
+    assert len(hechos) == 3 and f["archivos"] == e["archivos"] and len(list(d.iterdir())) == 4
+    assert open(f["archivos"][0], "rb").read() == b"v1" and open(f["archivos"][1], "rb").read() == b"v3"
+    assert "sigue igual" in server.corregir_tablatura(i)

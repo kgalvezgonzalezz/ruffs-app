@@ -87,7 +87,7 @@ def _adjunto(audio: str) -> tuple[Optional[Path], str]:
     return next(iter(raiz.glob("*/*/*/" + ident)), None), nombre
 
 
-_NO_DISTINGUEN = ("titulo", "artista", "idioma")            # el modelo los escribe distinto cada vez
+_NO_DISTINGUEN = ("titulo", "artista", "idioma", "carpeta")            # el modelo los escribe distinto cada vez
 
 
 def _huella(ruta: Path) -> str:

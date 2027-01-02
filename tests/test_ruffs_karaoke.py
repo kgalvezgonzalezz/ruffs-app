@@ -618,3 +618,110 @@ def test_en_modo_chat_se_pasa_a_agente_cuando_hace_falta(texto, si):
     from src.action_intents import classify_tool_intent
 
     assert classify_tool_intent(texto).needs_tools is si
+
+
+# ── carpeta de destino ───────────────────────────────────────────────────────
+
+def _terminado(pid, **archivos):
+    """Deja en el proyecto los archivos recién hechos y termina el trabajo."""
+    for n, b in archivos.items():
+        (proyecto.carpeta(pid) / n.replace("_", ".")).write_bytes(b)
+    trabajo._fin(pid, [n.replace("_", ".") for n in archivos], [])
+    return json.loads(server.estado_karaoke(pid))
+
+
+def _nuevo(cancion, **k):
+    return json.loads(server.crear_karaoke(cancion, titulo="T", **k))["id"]
+
+
+def test_sin_elegir_carpeta_todo_queda_como_antes(cancion, sin_lanzar):
+    pid = _nuevo(cancion)
+    e = _terminado(pid, v_mp4=b"uno")
+    assert e["archivos"] == [str(proyecto.carpeta(pid) / "v.mp4")] and "importante" not in e
+
+
+def test_la_carpeta_elegida_vale_para_todos_y_no_deja_copia(cancion, sin_lanzar, tmp_path):
+    d = tmp_path / "otro disco" / "KARAOKE"
+    assert json.loads(server.carpeta_karaokes(str(d)))["carpeta"] == str(d) and d.is_dir()
+    assert json.loads(server.carpeta_karaokes())["carpeta"] == str(d)
+    pid = _nuevo(cancion)
+    e = _terminado(pid, v_mp4=b"uno", i_mp3=b"dos")
+    assert e["archivos"] == [str(d / "v.mp4"), str(d / "i.mp3")] and "NO los borres" in e["importante"]
+    assert not list(proyecto.carpeta(pid).glob("*.mp4")) and sorted(p.name for p in d.iterdir()) == ["i.mp3", "v.mp4"]
+    server.carpeta_karaokes("normal")
+    assert server.destino.leer(proyecto.base()) == "" and json.loads(server.estado_karaoke(pid))["archivos"][0] == str(d / "v.mp4")
+
+
+def test_al_corregir_reemplaza_el_suyo_y_respeta_los_ajenos(cancion, sin_lanzar, tmp_path):
+    d = tmp_path / "K"
+    d.mkdir()
+    (d / "v.mp4").write_bytes(b"ajeno")
+    pid = _nuevo(cancion, carpeta=str(d))
+    assert _terminado(pid, v_mp4=b"uno")["archivos"] == [str(d / "v (2).mp4")]
+    server.corregir_karaoke(pid, semitonos=1)
+    assert proyecto.leer(pid)["opciones"]["carpeta"] == str(d)
+    assert _terminado(pid, v_mp4=b"uno nuevo")["archivos"] == [str(d / "v (2).mp4")]
+    assert (d / "v (2).mp4").read_bytes() == b"uno nuevo"
+    assert _terminado(pid, w_mp4=b"otro nombre")["archivos"] == [str(d / "w.mp4")]       # el anterior, suyo, se va
+    assert sorted(p.name for p in d.iterdir()) == ["v.mp4", "w.mp4"] and (d / "v.mp4").read_bytes() == b"ajeno"
+    (d / "w.mp4").write_bytes(b"editado por la persona")                                  # ya no es como se dejó: no se toca
+    assert _terminado(pid, w_mp4=b"tercero")["archivos"] == [str(d / "w (2).mp4")]
+    assert (d / "w.mp4").read_bytes() == b"editado por la persona"
+
+
+def test_si_la_carpeta_falla_el_karaoke_no_se_pierde(cancion, sin_lanzar, tmp_path):
+    d = tmp_path / "K"
+    pid = _nuevo(cancion, carpeta=str(d))
+    d.rmdir()
+    d.write_bytes(b"ahora es un archivo")
+    e = _terminado(pid, v_mp4=b"uno")
+    assert e["estado"] == "listo" and e["archivos"] == [str(proyecto.carpeta(pid) / "v.mp4")] and "No se pudo dejar" in e["avisos"][0]
+
+
+def test_carpetas_no_validas(cancion, sin_lanzar):
+    for mala in ("KARAOKE", str(proyecto.base() / "x")):
+        assert server.carpeta_karaokes(mala).startswith("Error") and server.crear_karaoke(cancion, carpeta=mala).startswith("Error")
+    if os.name == "nt":
+        libre = next(l for l in "QRSTUVWXYZ" if not os.path.exists(l + ":\\"))
+        assert "disco" in server.carpeta_karaokes(libre + ":\\KARAOKE")
+    assert not sin_lanzar
+
+
+def test_mover_los_hechos_sin_duplicar(cancion, sin_lanzar, tmp_path):
+    pid = _nuevo(cancion)
+    _terminado(pid, v_mp4=b"uno", i_mp3=b"dos")
+    d = tmp_path / "K"
+    d.mkdir()
+    (d / "v.mp4").write_bytes(b"uno")                        # el usuario ya lo había copiado
+    r = json.loads(server.carpeta_karaokes(str(d), mover_los_hechos=True))
+    assert r["movidos"] == 1 and not r["avisos"] and sorted(p.name for p in d.iterdir()) == ["i.mp3", "v.mp4"]
+    assert json.loads(server.estado_karaoke(pid))["archivos"] == [str(d / "v.mp4"), str(d / "i.mp3")]
+    assert json.loads(server.carpeta_karaokes(str(d), mover_los_hechos=True))["movidos"] == 0
+
+
+def test_se_pide_otra_vez_con_carpeta_mientras_se_hace(cancion, sin_lanzar, tmp_path):
+    pid = _nuevo(cancion)
+    assert json.loads(server.crear_karaoke(cancion, titulo="T", carpeta=str(tmp_path / "K")))["id"] == pid
+    assert proyecto.leer(pid)["opciones"]["carpeta"] == str(tmp_path / "K") and len(sin_lanzar) == 1
+
+
+def test_las_tarjetas_abren_el_archivo_en_su_carpeta_sin_copiarlo(cancion, sin_lanzar, tmp_path, monkeypatch):
+    from src import constants, karaoke_chat, office_files as of
+
+    monkeypatch.setattr(constants, "DATA_DIR", str(tmp_path / "datos"))
+    d = tmp_path / "K"
+    pid = _nuevo(cancion)
+
+    def estado():
+        r = {"output": json.dumps(_terminado(pid) if not proyecto.leer(pid).get("archivos") else json.loads(server.estado_karaoke(pid))), "exit_code": 0}
+        return karaoke_chat.despues("mcp__karaoke__estado_karaoke", r, "s", "ana")
+    _terminado(pid, v_mp4=b"uno")
+    viejo = estado()["file_url"].rsplit("/", 1)[1]
+    server.carpeta_karaokes(str(d), mover_los_hechos=True)
+    nuevo = estado()["file_url"].rsplit("/", 1)[1]
+    assert nuevo == viejo == estado()["file_url"].rsplit("/", 1)[1]                       # la tarjeta de antes sigue sirviendo
+    assert of.find_file("ana", nuevo) == (str(d / "v.mp4"), "v.mp4") and not os.listdir(of._owner_dir("ana"))
+    assert of.find_file("otra", nuevo) is None
+    (d / "ajeno.mp4").write_bytes(b"x")                      # solo lo que el proyecto dejó ahí
+    r = {"output": json.dumps({"id": pid, "estado": "listo", "archivos": [str(d / "ajeno.mp4")]}), "exit_code": 0}
+    assert "file_url" not in karaoke_chat.despues("mcp__karaoke__estado_karaoke", r, "s", "ana")

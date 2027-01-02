@@ -22,6 +22,7 @@ from mcp_servers.karaoke import proyecto as _k
 ROOT = Path(__file__).resolve().parents[2]
 ACTIVOS, EXT = _k.ACTIVOS, _k.EXT
 vivo = _k.vivo
+_NO_DISTINGUEN = ("titulo", "artista", "carpeta")
 
 
 def base() -> Path:
@@ -87,11 +88,11 @@ def crear(audio: str, opciones: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Queda muy poco espacio en el disco (se necesitan al menos 2 GB libres).")
     nombre = nombre or re.sub(r"^[0-9a-f]{32}(__|(?=[^.]))", "", src.name)
     huella, video = _k._huella(src), _k._id_video(nombre)
-    clave = {k: v for k, v in opciones.items() if k not in ("titulo", "artista")}
+    clave = {k: v for k, v in opciones.items() if k not in _NO_DISTINGUEN}
     for o in listar():
         if o["estado"] in ACTIVOS and not (carpeta(o["id"]) / "cancelar").exists() \
                 and (o["huella"] == huella or (video and video == _k._id_video(o["nombre_original"]))) \
-                and {k: v for k, v in o["opciones"].items() if k not in ("titulo", "artista")} == clave:
+                and {k: v for k, v in o["opciones"].items() if k not in _NO_DISTINGUEN} == clave:
             return dict(o, repetido=True)
     pid = uuid.uuid4().hex[:10]
     d = carpeta(pid)

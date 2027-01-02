@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 
 import numpy as np  # noqa: E402
 
-from mcp_servers.karaoke import alinear, escuchar, letra, modelos, proyecto, separar, tono, video  # noqa: E402
+from mcp_servers.karaoke import alinear, destino, escuchar, letra, modelos, proyecto, separar, tono, video  # noqa: E402
 
 MAX_MIN = 15
 COROS = "Coros"
@@ -246,7 +246,8 @@ def hacer(pid: str) -> None:
 
 def _fin(pid: str, archivos: list[str], avisos: list[str]) -> None:
     d = proyecto.leer(pid)
-    proyecto.cambiar(pid, estado="listo", etapa="Listo", progreso=100, error="", retomado=0, faltan_s=0, archivos=archivos, avisos=avisos,
+    final = destino.terminar(proyecto, pid, archivos, avisos)
+    proyecto.cambiar(pid, estado="listo", etapa="Listo", progreso=100, error="", retomado=0, faltan_s=0, **final,
                      terminado=time.time(), tardo_s=int(time.time() - (d.get("empezado") or time.time())), version=d.get("version", 0) + 1)
 
 

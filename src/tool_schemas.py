@@ -373,7 +373,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "manage_memory",
-            "description": "Manage the user's memory system: list, add, edit, delete, or search memories. Memories persist across sessions.",
+            "description": "Manage the user's memory system: list, add, edit, delete, or search memories. Memories persist across sessions. This is THE way to remember something for later: when the user says 'remember', 'from now on', 'always…', 'recuerda', 'guárdate esto', 'de ahora en adelante', 'quiero que siempre…', call it with action='add', text=<the rule in one sentence>, category='preference'.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -607,7 +607,8 @@ FUNCTION_TOOL_SCHEMAS = [
                 "load full content for a single skill, 'view_ref' for sub-files. "
                 "Use 'patch' for surgical text edits and 'edit' for full rewrites. "
                 "'publish' once you've verified the procedure works. For add, "
-                "always provide an explicit name slug and only tell the user the "
+                "always provide an explicit name slug, a description and the procedure "
+                "(a list of steps, or the whole text in content), and only tell the user the "
                 "exact name returned by the tool."
             ),
             "parameters": {
@@ -629,7 +630,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "status": {"type": "string", "enum": ["draft", "published"], "description": "Defaults to 'draft' on add."},
                     "version": {"type": "string", "description": "Semver-ish, e.g. '1.0.0' (for add)."},
                     "confidence": {"type": "number", "description": "0-1 (for add/publish)."},
-                    "content": {"type": "string", "description": "Full SKILL.md text (for edit)."},
+                    "content": {"type": "string", "description": "Full SKILL.md text (for edit, or for add instead of procedure)."},
                     "old_string": {"type": "string", "description": "Exact substring to replace (for patch). Must appear exactly once."},
                     "new_string": {"type": "string", "description": "Replacement text (for patch)."},
                     "query": {"type": "string", "description": "Search query (for search)."}
@@ -907,12 +908,12 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "app_api",
-            "description": "Generic loopback to ANY internal RUFFS endpoint. Use this when there's no named tool for what the user wants. Hits the same routes the UI buttons hit (cookbook, gallery, library/documents, memory, notes, calendar, tasks, settings, themes, research, compare, etc.). action='endpoints' returns the OpenAPI surface (use `filter` to narrow). action='call' (default) takes method+path+body. Auth/user/admin paths are blocked for safety. Do not use for email account discovery; use list_email_accounts instead because /api/email/accounts is owner-filtered in tool context.",
+            "description": "Generic loopback to ANY internal RUFFS endpoint. Use this when there's no named tool for what the user wants. Hits the same routes the UI buttons hit (cookbook, gallery, library/documents, tasks, settings, research, compare, etc.). action='endpoints' returns the OpenAPI surface (use `filter` to narrow). action='call' (default) takes method+path+body, and `path` is MANDATORY. To save or search memories use manage_memory, and for skills manage_skills, not this tool. Auth/user/admin paths are blocked for safety. Do not use for email account discovery; use list_email_accounts instead because /api/email/accounts is owner-filtered in tool context.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["call", "endpoints"], "description": "'call' to hit an endpoint, 'endpoints' to list what's available"},
-                    "path": {"type": "string", "description": "Endpoint path starting with /api/ (e.g. '/api/cookbook/gpus', '/api/gallery/list', '/api/calendar/events')"},
+                    "path": {"type": "string", "description": "MANDATORY for action=call. Endpoint path starting with /api/ (e.g. '/api/cookbook/gpus', '/api/gallery/list', '/api/calendar/events')"},
                     "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"], "description": "HTTP method (default GET)"},
                     "body": {"type": "object", "description": "JSON request body for POST/PUT/PATCH"},
                     "query": {"type": "object", "description": "Querystring params as a key-value object"},
@@ -1469,11 +1470,11 @@ def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock
     elif tool_type == "manage_memory":
         action = args.get("action", "")
         if action == "add":
-            content = "add\n" + args.get("text", "")
+            content = "add\n" + " ".join(str(args.get("text") or "").split())     # una línea: la siguiente es la categoría
             if args.get("category"):
                 content += "\n" + args["category"]
         elif action == "edit":
-            content = "edit\n" + args.get("memory_id", "") + "\n" + args.get("text", "")
+            content = "edit\n" + args.get("memory_id", "") + "\n" + " ".join(str(args.get("text") or "").split())
         elif action == "delete":
             content = "delete\n" + args.get("memory_id", "")
         elif action == "search":

@@ -130,3 +130,87 @@ def _sim(name):
     line = next((l for l in r.stdout.splitlines() if l.startswith("RESULT ")), None)
     assert line, (r.stdout[-1500:], r.stderr[-1500:])
     return json.loads(line[7:])
+
+
+# ── el mismo dato que falta, con otro texto ──────────────────────────────────
+
+def _llamar(g, tool, args, result):
+    """True si se ejecutó (y se anota el resultado); False si el freno la cortó."""
+    g.start_round()
+    c = json.dumps(args)
+    if g.check(tool, c):
+        return False
+    g.record(tool, c, result)
+    return True
+
+
+def test_mismo_dato_faltante_con_otro_texto_se_corta():
+    g, falla = TurnToolGuard(), {"error": "path is required for action=call", "exit_code": 1}
+    hechas = [_llamar(g, "app_api", {"action": "call", "method": "POST", "body": {"text": "regla %d" % i}}, falla) for i in range(6)]
+    assert hechas == [True, True, False, False, False, False] and g.round_all_blocked()
+    assert "manage_memory" in g.check("app_api", json.dumps({"action": "call", "method": "POST", "body": {"text": "x"}}))[1]["error"]
+    # con el dato que faltaba, o para otra acción, sí se ejecuta
+    assert _llamar(g, "app_api", {"action": "call", "method": "POST", "path": "/api/tasks", "body": {"a": 1}}, {"output": "ok", "exit_code": 0})
+    assert _llamar(g, "app_api", {"action": "endpoints", "filter": "x"}, {"output": "ok", "exit_code": 0})
+
+
+def test_el_corte_no_afecta_a_comandos_ni_a_otros_errores():
+    g = TurnToolGuard()
+    assert all(_llamar(g, "bash", {"command": "x%d" % i}, {"error": "argument is required", "exit_code": 1}) for i in range(5))
+    assert all(_llamar(g, "web_fetch", {"url": "u%d" % i}, {"error": "HTTP 404", "exit_code": 1}) for i in range(5))
+
+
+# ── memoria y skills ─────────────────────────────────────────────────────────
+
+def test_la_memoria_siempre_se_ofrece():
+    from src.tool_index import ALWAYS_AVAILABLE, ToolIndex
+
+    idx = ToolIndex.__new__(ToolIndex)
+    idx.retrieve = lambda q, k=8: ["mcp__karaoke__crear_karaoke"]
+    for q in ("recuerda que siempre guardes los karaokes en E:", "guárdate esto en la memoria", "de ahora en adelante respóndeme corto"):
+        assert "manage_memory" in ALWAYS_AVAILABLE and "manage_memory" in idx.get_tools_for_query(q)
+    assert "manage_skills" in idx.get_tools_for_query("y si te guardas un skill con eso")
+
+
+def test_app_api_deriva_las_memorias():
+    from src.tool_implementations import do_app_api
+
+    for args in ({"action": "call", "body": {"text": "x"}}, {"action": "call", "method": "POST", "path": "/api/memory/add", "body": {"text": "x"}},
+                 {"action": "call", "method": "POST", "path": "api/memory/search", "body": {"query": "x"}}):
+        r = asyncio.run(do_app_api(json.dumps(args), owner="ana"))
+        assert r["exit_code"] == 1 and "manage_memory" in r["error"]
+
+
+def test_una_memoria_de_varias_lineas_se_guarda_entera(tmp_path, monkeypatch):
+    from src import ai_interaction as ai
+    from src.memory import MemoryManager
+    from src.tool_schemas import function_call_to_tool_block
+
+    m = MemoryManager(str(tmp_path))
+    monkeypatch.setattr(ai, "_memory_manager", m)
+    monkeypatch.setattr(ai, "_memory_vector", None)
+    b = function_call_to_tool_block("manage_memory", json.dumps({"action": "add", "text": "Karaokes:\nguardarlos en E:\\KARAOKE", "category": "preference"}))
+    for _ in range(2):                                      # la segunda vez no se duplica
+        assert "Memory" in asyncio.run(ai.do_manage_memory(b.content, None, owner="ana"))["results"]
+    asyncio.run(ai.do_manage_memory("add\nprimera línea\nsegunda línea", None, owner="ana"))
+    assert [(x["text"], x["category"], x["owner"]) for x in m.load()] == [
+        ("Karaokes: guardarlos en E:\\KARAOKE", "preference", "ana"), ("primera línea segunda línea", "fact", "ana")]
+
+
+def test_una_skill_mandada_como_texto_se_guarda(tmp_path, monkeypatch):
+    from services.memory.skills import SkillsManager
+    from src import constants
+    from src.tool_implementations import do_manage_skills
+
+    monkeypatch.setattr(constants, "DATA_DIR", str(tmp_path))
+    suelto = "# Tablaturas solo en E:\n\n## Regla\n\nNada en C:.\n\n## Procedure\n\n1. Crear\n2. Mover"
+    casos = {"con-apartados": suelto, "ordenada": "## When to Use\n\nAl crear tablaturas\n\n## Procedure\n\n1. Crear\n2. Mover"}
+    for nombre, texto in casos.items():
+        r = asyncio.run(do_manage_skills(json.dumps({"action": "add", "name": nombre, "description": nombre, "content": texto}), owner="ana"))
+        assert "Created" in r["results"], r
+    sm = SkillsManager(str(tmp_path))
+    md = sm.read_skill_md("con-apartados", owner="ana")
+    assert all(x in md for x in ("## Regla", "Nada en C:.", "1. Crear", "2. Mover"))
+    assert next(s for s in sm.load(owner="ana") if s["name"] == "ordenada")["procedure"] == ["Crear", "Mover"]
+    r = asyncio.run(do_manage_skills(json.dumps({"action": "add", "name": "x", "description": "x"}), owner="ana"))
+    assert "content" in r["error"]

@@ -653,7 +653,7 @@ async def do_manage_skills(content: str, owner: Optional[str] = None) -> Dict:
 
     action = (args.get("action") or "").lower()
     from services.memory.skills import SkillsManager
-    from services.memory.skill_format import Skill, slugify
+    from services.memory.skill_format import Skill, parse_frontmatter, slugify
     from src.constants import DATA_DIR
     sm = SkillsManager(DATA_DIR)
 
@@ -705,8 +705,23 @@ async def do_manage_skills(content: str, owner: Optional[str] = None) -> Dict:
         proc = args.get("procedure")
         if proc is None:
             proc = args.get("steps") or []
-        if not proc and not args.get("body_extra") and not args.get("solution"):
-            return {"error": "procedure (or solution body) is required", "exit_code": 1}
+        if isinstance(proc, str):
+            proc = [l.strip() for l in proc.splitlines() if l.strip()]
+        # RUFFS: los modelos suelen mandar la skill entera como texto (content). Se aprovecha
+        # lo que trae en vez de rechazarla: antes reintentaban lo mismo hasta rendirse.
+        texto = next((str(args[k]).strip() for k in ("content", "body_extra", "instructions") if args.get(k)), "")
+        if texto and not proc and not args.get("solution"):
+            sk = Skill.from_markdown(texto)
+            args = dict(args, description=args.get("description") or sk.description)
+            if sk.procedure and not sk.body_extra:
+                proc = sk.procedure
+                for k in ("when_to_use", "pitfalls", "verification"):
+                    args[k] = args.get(k) or getattr(sk, k)
+            else:                                   # con apartados propios: tal cual, para no perder ninguno
+                args["solution"] = parse_frontmatter(texto)[1].strip()
+        if not proc and not args.get("solution"):
+            return {"error": "procedure is required for add: a list of steps, or the whole text in content. "
+                             "Call again with the same name and description plus that field.", "exit_code": 1}
         entry = sm.add_skill(
             name=args.get("name"),
             description=(args.get("description") or args.get("title") or "").strip(),
@@ -2875,6 +2890,9 @@ _APP_API_BLOCKLIST_METHOD_PATH = (
     ("POST",   "/api/calendar/events"),
     ("PUT",    "/api/calendar/events"),
     ("DELETE", "/api/calendar/events"),
+    # RUFFS: manage_memory guarda con el dueño y el espacio de trabajo del chat.
+    ("POST",   "/api/memory/add"),
+    ("POST",   "/api/memory/search"),
 )
 
 
@@ -2949,7 +2967,9 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
     # action == "call"
     path = args.get("path") or ""
     if not path:
-        return {"error": "path is required (e.g. '/api/cookbook/gpus')", "exit_code": 1}
+        return {"error": "path is required for action=call (e.g. '/api/cookbook/gpus'). Repeat the call adding `path`; "
+                         "action=endpoints with filter lists the valid ones. To save or search memories do NOT use app_api: "
+                         "call manage_memory (action=add, text=...). For skills, manage_skills.", "exit_code": 1}
     if not path.startswith("/"):
         path = "/" + path
     if any(path.startswith(p) for p in _APP_API_BLOCKLIST_PREFIXES):
@@ -2969,6 +2989,9 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
             return {"error": "Don't POST /api/research/start directly — use the `trigger_research` tool (it surfaces the session in the Deep Research sidebar).", "exit_code": 1}
         if "/api/notes" in path:
             return {"error": "Don't hit /api/notes via app_api — use the `manage_notes` tool. It accepts natural-language due_date ('11pm today', 'tomorrow at 9am'), fires reminders from the due_date itself (no separate calendar event), and uses the caller's timezone. The raw endpoint requires ISO-UTC + a separate calendar event, both of which the agent tends to get wrong.", "exit_code": 1}
+        if "/api/memory" in path:
+            return {"error": "Don't hit /api/memory via app_api — use the `manage_memory` tool: action='add' with text and "
+                             "category, or action='search' with text.", "exit_code": 1}
         if "/api/calendar/events" in path:
             return {"error": "Don't hit /api/calendar/events via app_api — use the `manage_calendar` tool. It handles tz-aware natural-language datetimes and reminder_minutes correctly. If the user wants a note + reminder, prefer `manage_notes` with due_date — it bundles both.", "exit_code": 1}
         return {"error": f"{method} {path} is blocked — it overwrites the whole cookbook state file. Use list_serve_presets / serve_preset / serve_model instead.", "exit_code": 1}

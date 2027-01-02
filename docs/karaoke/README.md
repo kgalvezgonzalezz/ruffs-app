@@ -28,7 +28,7 @@ crear otro. Escribir «detente» en ese chat lo cancela.
 
 ## Herramientas
 
-`crear_karaoke`, `separar_voz`, `estado_karaoke`, `ver_letra`, `corregir_karaoke`, `buscar_letra`, `listar_karaokes`,
+`crear_karaoke`, `separar_voz`, `estado_karaoke`, `ver_letra`, `corregir_karaoke`, `buscar_letra`, `listar_karaokes`, `carpeta_karaokes`,
 `cancelar_karaoke`, `borrar_karaoke`.
 
 * **Varias voces:** cada cantante tiene su color. Se indica con `quien_canta="1-8: Ana; 9-12: Luis"` (números de
@@ -39,7 +39,8 @@ crear otro. Escribir «detente» en ese chat lo cancela.
 * **coros:** `quitar` (instrumental limpio) o `mantener`. **voz_guia:** 0-100. **calidad:** `maxima` o `rapida`.
 
 El trabajo va en un proceso aparte con prioridad baja, de a uno. Al terminar, RUFFS retoma el chat y entrega los archivos.
-Los proyectos quedan en `data/karaoke/proyectos/` y los modelos en `data/karaoke/modelos/`.
+Los proyectos quedan en `data/karaoke/proyectos/`. Con `carpeta_karaokes` se elige otra carpeta o disco: los archivos terminados
+se mueven allí, sin dejar otra copia (`destino.py`, compartido con tablaturas). Todo lo demás queda en `data/karaoke/proyectos/` y los modelos en `data/karaoke/modelos/`.
 
 ## Modelos (se descargan una vez, con versión fijada y SHA-256)
 
